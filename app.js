@@ -232,7 +232,7 @@
     renderChips();
     renderSeats();
     renderMessages();
-    if (window.matchMedia("(max-width: 980px)").matches) setView("chat");
+    if (window.matchMedia("(max-width: 1040px)").matches) setView("chat");
   }
 
   /* ------------------------- 채팅 ------------------------- */

@@ -116,7 +116,7 @@ button{font-family:inherit;color:inherit;cursor:pointer}
 .astat .a-dot.idle{background:#e9c26b}
 .astat .a-dot.off{background:#c9b8a1}
 .astat .a-sub{font-size:10.5px;color:#9b8b74;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-@media (max-width:980px){
+@media (max-width:1040px){
   .agent-strip{grid-template-columns:1fr;gap:6px}
 }
 .topbar{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:4px 4px 12px}
@@ -337,7 +337,7 @@ button{font-family:inherit;color:inherit;cursor:pointer}
 .foot{display:flex;justify-content:space-between;gap:8px;font-size:10.5px;color:#b3a087;padding:14px 4px 0}
 
 /* ---------- responsive ---------- */
-@media (max-width:980px){
+@media (max-width:1040px){
   .app{padding:10px 10px 22px}
   .tabs{display:flex}
   .views{display:block}
@@ -347,12 +347,17 @@ button{font-family:inherit;color:inherit;cursor:pointer}
   body[data-view="tasks"] #view-tasks{display:block;animation:pop .28s ease both}
   #view-office{position:static}
   .office{display:flex;overflow-x:auto;scroll-snap-type:x mandatory;gap:8px;padding-bottom:4px;scrollbar-width:thin}
-  .room{flex:0 0 78%;min-height:286px;scroll-snap-align:center}
+  .room{flex:0 0 78%;min-height:250px;scroll-snap-align:center}
   .msg-list{max-height:none;min-height:44vh;height:52vh}
   .board{grid-template-columns:repeat(3,minmax(150px,1fr));overflow-x:auto}
   .brand-text h1{font-size:17px}
-  .office-window{height:52px}
-  .room{min-height:286px}
+  .office-window{height:50px}
+}
+@media (max-width:600px){
+  .board{grid-template-columns:repeat(3,80%);scroll-snap-type:x mandatory;padding-bottom:4px}
+  .col{scroll-snap-align:start}
+  .room{min-height:232px}
+  .mentions{flex-wrap:wrap}
 }
 @media (max-width:420px){
   .room{flex-basis:86%}
