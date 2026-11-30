@@ -155,7 +155,7 @@ button{font-family:inherit;color:inherit;cursor:pointer}
   box-shadow:var(--shadow), inset 0 1px 0 #fff;
 }
 .office-window{
-  position:relative;height:62px;border-radius:12px;overflow:hidden;
+  position:relative;height:72px;border-radius:12px;overflow:hidden;
   border:2px solid #e6d3b4;background:#cfe6f7;margin-bottom:9px;
   box-shadow:inset 0 -6px 0 rgba(255,255,255,.45);
 }
@@ -185,7 +185,7 @@ button{font-family:inherit;color:inherit;cursor:pointer}
 .office{display:grid;grid-template-columns:repeat(5,1fr);gap:7px}
 .room{
   position:relative;display:flex;flex-direction:column;
-  min-height:312px;
+  min-height:392px;
   background:linear-gradient(180deg,#fdf5e6,#f9ecd6);
   border:2px solid #e7d2b0;border-radius:12px;
   overflow:hidden;cursor:pointer;transition:.2s;
@@ -228,8 +228,8 @@ button{font-family:inherit;color:inherit;cursor:pointer}
 .d-robot{right:7px;top:7px;width:14px;height:16px;border-radius:4px;background:#d9e8fb;border:1.5px solid #a8c6e8}
 .d-robot::after{content:"";position:absolute;left:3px;right:3px;top:5px;height:4px;border-radius:2px;background:#5b8fd0}
 
-.seats{position:relative;z-index:2;margin-top:auto;display:flex;gap:4px;justify-content:center;align-items:flex-end;padding-top:4px;flex-wrap:wrap}
-.seat{display:flex;flex-direction:column;align-items:center;gap:2px;width:46%;max-width:64px;animation:pop .35s ease both}
+.seats{position:relative;z-index:2;margin-top:auto;display:flex;gap:4px;justify-content:center;align-items:flex-end;padding:4px 0 10px;flex-wrap:wrap}
+.seat{display:flex;flex-direction:column;align-items:center;gap:2px;width:46%;max-width:70px;animation:pop .35s ease both}
 .seat .bubble{
   position:relative;background:#fffdf7;border:1.2px solid #e5d5bb;border-radius:8px;
   font-size:8.5px;line-height:1.25;color:#6b5943;padding:3px 4px;text-align:center;
@@ -352,6 +352,7 @@ button{font-family:inherit;color:inherit;cursor:pointer}
   .board{grid-template-columns:repeat(3,minmax(150px,1fr));overflow-x:auto}
   .brand-text h1{font-size:17px}
   .office-window{height:52px}
+  .room{min-height:286px}
 }
 @media (max-width:420px){
   .room{flex-basis:86%}
