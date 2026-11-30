@@ -119,9 +119,9 @@ create trigger trg_agents_touch
 
 -- ---------- seed: agents ----------
 insert into public.agents (id, name, room, status_text, state) values
-  ('woonambot', '우남봇', '작전실',        '10분 루틴 · 체험단 신청 점검 중', 'working'),
-  ('raebot',    '래봇',   '블로그 스튜디오', 'mp4602 리뷰 초안 작성 중',        'working'),
-  ('gpt',       'GPT',    '재테크 상황실',  '@GPT 로 호출하면 바로 답합니다',      'idle')
+  ('woonambot', '우남봇', '작전실',        '10분 루틴 점검 중', 'working'),
+  ('raebot',    '래봇',   '블로그 스튜디오', '리뷰 초안 작성 중',        'working'),
+  ('gpt',       'GPT',    '재테크 상황실',  '@GPT 호출 대기 중',      'idle')
 on conflict (id) do update
   set name = excluded.name,
       room = excluded.room,

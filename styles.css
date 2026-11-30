@@ -185,7 +185,7 @@ button{font-family:inherit;color:inherit;cursor:pointer}
 .office{display:grid;grid-template-columns:repeat(5,1fr);gap:7px}
 .room{
   position:relative;display:flex;flex-direction:column;
-  min-height:392px;
+  min-height:262px;
   background:linear-gradient(180deg,#fdf5e6,#f9ecd6);
   border:2px solid #e7d2b0;border-radius:12px;
   overflow:hidden;cursor:pointer;transition:.2s;
