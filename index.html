@@ -1,0 +1,221 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<meta name="theme-color" content="#f7ecd8" />
+<title>합동 비서실 · 우남봇 · 래봇 · GPT</title>
+<meta name="description" content="우남봇 · 래봇 · GPT의 합동 비서실 — 실시간 채팅과 업무 보드" />
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23f6e7cd'/%3E%3Crect x='10' y='26' width='44' height='28' rx='4' fill='%23e7bf8f'/%3E%3Crect x='16' y='16' width='32' height='14' rx='3' fill='%23cbe3b4'/%3E%3C/svg%3E" />
+<link rel="preconnect" href="https://cdn.jsdelivr.net" />
+<link rel="stylesheet" href="styles.css" />
+</head>
+<body data-view="office">
+
+<!-- ───────────── 입장 PIN ───────────── -->
+<div class="gate" id="gate">
+  <div class="gate-card">
+    <div class="gate-sign">
+      <span class="gate-lamp"></span>
+      <span>합동 비서실</span>
+      <span class="gate-lamp"></span>
+    </div>
+    <p class="gate-sub">우남봇 · 래봇 · GPT <span class="dot">·</span> 관계자 입장</p>
+    <div class="pin-display" id="pinDisplay" aria-live="polite">
+      <i></i><i></i><i></i><i></i>
+    </div>
+    <div class="pin-pad" id="pinPad">
+      <button data-k="1">1</button><button data-k="2">2</button><button data-k="3">3</button>
+      <button data-k="4">4</button><button data-k="5">5</button><button data-k="6">6</button>
+      <button data-k="7">7</button><button data-k="8">8</button><button data-k="9">9</button>
+      <button data-k="clear" class="ghost">C</button><button data-k="0">0</button><button data-k="back" class="ghost">⌫</button>
+    </div>
+    <p class="gate-hint" id="gateHint">PIN 4자리를 입력하세요</p>
+    <p class="gate-foot">입장 후 24시간 동안 기억합니다</p>
+  </div>
+</div>
+
+<!-- ───────────── 본문 ───────────── -->
+<div class="app" id="app" hidden>
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-mark" aria-hidden="true">
+        <span class="b1"></span><span class="b2"></span><span class="b3"></span>
+      </div>
+      <div class="brand-text">
+        <h1>합동 비서실</h1>
+        <p>우남봇 · 래봇 · GPT</p>
+      </div>
+    </div>
+    <div class="topbar-side">
+      <span class="conn" id="conn"><i></i><b>연결 중…</b></span>
+      <button class="icon-btn" id="lockBtn" title="잠그기" aria-label="잠그기">🔒</button>
+    </div>
+  </header>
+
+  <nav class="tabs" id="tabs" role="tablist">
+    <button class="tab is-on" data-view="office" role="tab">오피스</button>
+    <button class="tab" data-view="chat" role="tab">채팅</button>
+    <button class="tab" data-view="tasks" role="tab">업무</button>
+  </nav>
+
+  <div class="views">
+    <!-- 오피스 -->
+    <section class="view" id="view-office" aria-label="오피스">
+      <div class="office-wrap">
+        <div class="office-window" aria-hidden="true">
+          <div class="sky">
+            <div class="cloud c1"></div><div class="cloud c2"></div><div class="cloud c3"></div>
+            <div class="sun"></div>
+          </div>
+          <div class="city">
+            <span class="bd b1"></span><span class="bd b2"></span><span class="bd b3"></span>
+            <span class="bd b4"></span><span class="bd b5"></span><span class="bd b6"></span>
+            <span class="bd b7"></span><span class="bd b8"></span>
+          </div>
+          <div class="tree-row">
+            <span class="tree"></span><span class="tree"></span><span class="tree"></span>
+            <span class="tree"></span><span class="tree"></span><span class="tree"></span>
+            <span class="tree"></span><span class="tree"></span>
+          </div>
+        </div>
+
+        <div class="office" id="office"><!-- JS: 5개 구역 --></div>
+
+        <div class="office-door">
+          <span class="door-plate">비서실</span>
+          <span class="door">출입문</span>
+        </div>
+      </div>
+
+      <div class="floor-note">
+        <span class="hint-chip">방을 누르면 그 방 채팅만 봅니다</span>
+        <span class="hint-chip">말풍선은 실시간 상태</span>
+        <button class="hint-btn" id="goChatBtn">채팅 열기 →</button>
+      </div>
+    </section>
+
+    <!-- 채팅 -->
+    <section class="view" id="view-chat" aria-label="채팅">
+      <div class="card chat-card">
+        <div class="card-head">
+          <h2 id="chatTitle">전체 채팅</h2>
+          <span class="live-dot" id="chatLive" title="실시간">●</span>
+        </div>
+        <div class="room-chips" id="roomChips"></div>
+        <div class="msg-list" id="msgList" aria-live="polite"></div>
+        <form class="composer" id="composer" autocomplete="off">
+          <div class="mentions">
+            <button type="button" class="mention m-woonam" data-mention="우남봇">@우남봇</button>
+            <button type="button" class="mention m-rae" data-mention="래봇">@래봇</button>
+            <button type="button" class="mention m-gpt" data-mention="GPT">@GPT</button>
+          </div>
+          <div class="composer-row">
+            <select id="sendRoom" class="room-select" aria-label="보낼 방"></select>
+            <input id="msgInput" class="msg-input" type="text" maxlength="900" placeholder="메시지를 남겨 주세요" />
+            <button class="send" id="sendBtn" type="submit" aria-label="보내기">↑</button>
+          </div>
+        </form>
+      </div>
+    </section>
+
+    <!-- 업무 -->
+    <section class="view" id="view-tasks" aria-label="업무 보드">
+      <div class="card board-card">
+        <div class="card-head">
+          <h2>업무 보드</h2>
+          <button class="mini-btn" id="addTaskBtn">+ 새 업무</button>
+        </div>
+        <form class="task-form" id="taskForm" hidden>
+          <input id="taskTitle" class="task-input" type="text" maxlength="120" placeholder="업무 제목" required />
+          <div class="task-form-row">
+            <select id="taskRoom" aria-label="방"></select>
+            <select id="taskAssignee" aria-label="담당자">
+              <option value="woonambot">우남봇</option>
+              <option value="raebot">래봇</option>
+              <option value="gpt">GPT</option>
+            </select>
+            <input id="taskDue" class="task-due" type="text" maxlength="24" placeholder="기한 (예: 12/03)" />
+            <button type="submit" class="mini-btn primary">추가</button>
+          </div>
+        </form>
+        <div class="board" id="board"></div>
+      </div>
+    </section>
+  </div>
+
+  <footer class="foot">
+    <span>합동 비서실 · <a href="https://github.com/wjdfotjd4600-ui/pickle-office" target="_blank" rel="noopener">GitHub</a></span>
+    <span id="footTime"></span>
+  </footer>
+</div>
+
+<!-- 캐릭터 SVG 스프라이트 -->
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+  <symbol id="ch-woonambot" viewBox="0 0 72 80">
+    <ellipse cx="36" cy="74" rx="20" ry="4" fill="#000" opacity=".08"/>
+    <path d="M20 30c0-11 7-18 16-18s16 7 16 18v18c0 12-7 20-16 20s-16-8-16-20z" fill="#c9b6f2"/>
+    <path d="M24 32c0-8 5-14 12-14s12 6 12 14v14c0 9-5 15-12 15s-12-6-12-15z" fill="#dccdfb"/>
+    <circle cx="30" cy="36" r="2.4" fill="#4b3a70"/>
+    <circle cx="42" cy="36" r="2.4" fill="#4b3a70"/>
+    <path d="M31 44c1.6 1.8 3.4 2.6 5 2.6s3.4-.8 5-2.6" stroke="#4b3a70" stroke-width="2" fill="none" stroke-linecap="round"/>
+    <rect x="30" y="55" width="12" height="10" rx="3.5" fill="#b39ae8"/>
+    <text x="36" y="63.4" font-size="7.5" font-weight="700" text-anchor="middle" fill="#ffffff" font-family="system-ui">ㅇ</text>
+    <path d="M36 12c0-3 2-4 4-5" stroke="#b39ae8" stroke-width="2" fill="none" stroke-linecap="round"/>
+    <circle cx="41" cy="6" r="2.6" fill="#f4c76b"/>
+    <rect x="18" y="66" width="9" height="6" rx="2" fill="#a98fd8"/>
+    <rect x="45" y="66" width="9" height="6" rx="2" fill="#a98fd8"/>
+  </symbol>
+
+  <symbol id="ch-raebot" viewBox="0 0 72 80">
+    <ellipse cx="36" cy="74" rx="20" ry="4" fill="#000" opacity=".08"/>
+    <path d="M31 8c1-3 3-3 4-1 1-2 3-3 5-2 2 1 3 4 2 7l-2 6-11-1z" fill="#8fce9b"/>
+    <path d="M24 22h24c6 0 10 5 10 12v26c0 9-6 16-22 16s-22-7-22-16V34c0-7 4-12 10-12z" fill="#a8dcae"/>
+    <path d="M28 26h16c4 0 7 3 7 8v22c0 7-4 12-15 12s-15-5-15-12V34c0-5 3-8 7-8z" fill="#c4ecc6"/>
+    <circle cx="30" cy="34" r="2.5" fill="#2f5a3b"/>
+    <circle cx="42" cy="34" r="2.5" fill="#2f5a3b"/>
+    <circle cx="30.9" cy="33.2" r=".9" fill="#fff"/>
+    <circle cx="42.9" cy="33.2" r=".9" fill="#fff"/>
+    <path d="M33 42c1 1.4 2 2 3 2s2-.6 3-2" stroke="#2f5a3b" stroke-width="1.8" fill="none" stroke-linecap="round"/>
+    <circle cx="24" cy="40" r="3.4" fill="#f6b3b3" opacity=".55"/>
+    <circle cx="48" cy="40" r="3.4" fill="#f6b3b3" opacity=".55"/>
+    <rect x="28" y="58" width="16" height="9" rx="4" fill="#7fc48c"/>
+    <text x="36" y="65.2" font-size="6.6" font-weight="700" text-anchor="middle" fill="#ffffff" font-family="system-ui">R</text>
+    <rect x="18" y="66" width="9" height="6" rx="2" fill="#79bd88"/>
+    <rect x="45" y="66" width="9" height="6" rx="2" fill="#79bd88"/>
+    <path d="M22 50c-2 2-2 5 0 7" stroke="#8fce9b" stroke-width="2" fill="none" stroke-linecap="round"/>
+    <path d="M50 50c2 2 2 5 0 7" stroke="#8fce9b" stroke-width="2" fill="none" stroke-linecap="round"/>
+  </symbol>
+
+  <symbol id="ch-gpt" viewBox="0 0 72 80">
+    <ellipse cx="36" cy="74" rx="20" ry="4" fill="#000" opacity=".08"/>
+    <rect x="30" y="10" width="12" height="6" rx="3" fill="#bcd7f7"/>
+    <rect x="15" y="14" width="42" height="38" rx="12" fill="#e9f2fd" stroke="#8fb8e8" stroke-width="2"/>
+    <rect x="21" y="20" width="30" height="24" rx="8" fill="#1e3a5f"/>
+    <circle cx="30" cy="31" r="3.2" fill="#7fd4ff"/>
+    <circle cx="42" cy="31" r="3.2" fill="#7fd4ff"/>
+    <path d="M31 38.5c1.4 1.3 3 2 5 2s3.6-.7 5-2" stroke="#7fd4ff" stroke-width="1.8" fill="none" stroke-linecap="round"/>
+    <rect x="22" y="50" width="28" height="16" rx="6" fill="#cfe4fb" stroke="#8fb8e8" stroke-width="2"/>
+    <circle cx="36" cy="58" r="4.2" fill="#ffffff" stroke="#8fb8e8" stroke-width="1.6"/>
+    <circle cx="36" cy="58" r="1.6" fill="#3b82f6"/>
+    <rect x="16" y="55" width="5" height="12" rx="2.5" fill="#bcd7f7"/>
+    <rect x="50" y="55" width="5" height="12" rx="2.5" fill="#bcd7f7"/>
+    <rect x="25" y="66" width="9" height="6" rx="2" fill="#a8c9ec"/>
+    <rect x="38" y="66" width="9" height="6" rx="2" fill="#a8c9ec"/>
+  </symbol>
+
+  <symbol id="ch-user" viewBox="0 0 72 80">
+    <circle cx="36" cy="34" r="18" fill="#f2d0a9"/>
+    <path d="M18 34c0-12 8-20 18-20s18 8 18 20c-4-6-10-8-18-8s-14 2-18 8z" fill="#6c5b46"/>
+    <circle cx="30" cy="34" r="2.2" fill="#3c3227"/>
+    <circle cx="42" cy="34" r="2.2" fill="#3c3227"/>
+    <path d="M32 42c1.2 1.4 2.6 2 4 2s2.8-.6 4-2" stroke="#3c3227" stroke-width="1.8" fill="none" stroke-linecap="round"/>
+    <path d="M22 70c0-9 6-14 14-14s14 5 14 14z" fill="#8fb0d8"/>
+  </symbol>
+</svg>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script src="config.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
