@@ -206,6 +206,23 @@
     $$(".room").forEach(function (el) {
       el.classList.toggle("is-active", el.getAttribute("data-room") === state.filter);
     });
+    renderAgentStrip();
+  }
+
+  function renderAgentStrip() {
+    var el = $("#agentStrip");
+    if (!el) return;
+    el.innerHTML = AGENT_ORDER.map(function (id) {
+      var meta = AGENTS[id] || { name: id, sprite: "ch-woonambot" };
+      var a = state.agents[id] || { name: meta.name, room: "-", status_text: "대기 중", state: "off" };
+      var st = (a.state || "off").toLowerCase();
+      return '<button class="astat" data-room="' + esc(a.room || "") + '">' +
+        '<span class="a-av"><svg viewBox="0 0 72 80" aria-hidden="true"><use href="#' + meta.sprite + '"/></svg></span>' +
+        '<span class="a-txt">' +
+          '<span class="a-name"><i class="a-dot ' + esc(st) + '"></i>' + esc(a.name || meta.name) + ' · ' + esc(a.room || "-") + '</span>' +
+          '<span class="a-sub">' + esc(a.status_text || "대기 중") + '</span>' +
+        '</span></button>';
+    }).join("");
   }
 
   function pickRoom(roomId) {
@@ -230,7 +247,9 @@
 
   function visibleMessages() {
     var list = state.messages.slice().sort(function (a, b) {
-      return new Date(a.created_at) - new Date(b.created_at);
+      var d = new Date(a.created_at) - new Date(b.created_at);
+      if (d) return d;
+      return String(a.id) < String(b.id) ? -1 : 1;
     });
     if (state.filter !== "전체") {
       list = list.filter(function (m) { return m.room === state.filter; });
@@ -539,6 +558,10 @@
       if (b) setView(b.getAttribute("data-view"));
     });
     $("#goChatBtn").addEventListener("click", function () { setView("chat"); });
+    $("#agentStrip").addEventListener("click", function (e) {
+      var b = e.target.closest(".astat");
+      if (b && b.getAttribute("data-room")) pickRoom(b.getAttribute("data-room"));
+    });
     $("#roomChips").addEventListener("click", function (e) {
       var c = e.target.closest(".chip");
       if (!c) return;
