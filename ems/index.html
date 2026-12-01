@@ -293,6 +293,12 @@
 <div class="toast hidden" id="toast"></div>
 
 <script src="vendor/supabase.js"></script>
+<script>
+/* 진단용: 콘솔 오류 수집 (window.__errs) */
+window.__errs = [];
+window.addEventListener('error', function (e) { window.__errs.push(String(e.message || e.error)); });
+window.addEventListener('unhandledrejection', function (e) { window.__errs.push('promise: ' + String((e.reason && e.reason.message) || e.reason)); });
+</script>
 <script src="vendor/qrcode.js"></script>
 <script src="config.js"></script>
 <script src="app.js?v=1"></script>
