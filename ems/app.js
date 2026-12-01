@@ -524,6 +524,8 @@
   function sendState() {
     send('card', { card: S.card, ts: S.cardUpdated || Date.now() });
     send('rec', { rec: S.rec });
+    var sent = $('#cardSent');
+    if (sent) sent.textContent = '관제로 전송 ' + fmtTime(Date.now());
     var tail = S.logs.slice(-40);
     tail.forEach(function (l, i) {
       setTimeout(function () {
@@ -1020,7 +1022,6 @@
 
     $('#roomInput').value = S.room;
     $('#roomInput').addEventListener('keydown', function (e) { if (e.key === 'Enter') setRoom(this.value); });
-    $('#roomInput').addEventListener('blur', function () { this.value = S.room; });
     $('#roomGo').addEventListener('click', function () { setRoom($('#roomInput').value); });
     $('#roomRand').addEventListener('click', function () {
       var r = String(Math.floor(1000 + Math.random() * 9000));
