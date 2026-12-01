@@ -238,7 +238,7 @@
     var eff = c.severity || auto.label;
     var banner = $('#sevBanner');
     banner.setAttribute('data-sev', eff || '');
-    $('#sevAuto').textContent = c.severity
+    $('#sevAuto').textContent = S.severityManual
       ? '수동 지정'
       : (auto.label ? '자동 ' + auto.label + ' · 점수 ' + auto.score : '발화에서 자동 산정');
     if (changed && changed.length) {
@@ -459,7 +459,7 @@
     } catch (e) { setConn('off'); return; }
     connect();
     pingTimer = setInterval(function () {
-      if (S.mode === 'tablet' && subscribed) send('ping', { t: Date.now() });
+      if (S.mode === 'control' && subscribed) send('ping', { t: Date.now() });
     }, 5000);
   }
 
