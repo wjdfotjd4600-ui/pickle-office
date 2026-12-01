@@ -1,0 +1,300 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0d1b2a">
+<title>구급 문진 · 관제 실시간 시연</title>
+<link rel="stylesheet" href="styles.css?v=1">
+</head>
+<body class="mode-tablet">
+
+<header class="topbar">
+  <div class="brand">
+    <span class="emoji" aria-hidden="true">🚑</span>
+    <span class="brand-text"><b>구급 문진</b><small>실시간 연동 시연</small></span>
+  </div>
+
+  <div class="modes" role="tablist" aria-label="모드 전환">
+    <button class="mode-btn" data-mode="tablet" role="tab">구급태블릿<small>현장 대원</small></button>
+    <button class="mode-btn" data-mode="control" role="tab">관제 PC<small>수신 모니터</small></button>
+  </div>
+
+  <div class="topbar-right">
+    <div class="room">
+      <label for="roomInput">방 코드</label>
+      <input id="roomInput" inputmode="numeric" maxlength="4" autocomplete="off" aria-label="4자리 방 코드">
+      <button id="roomGo" class="btn btn-ghost btn-sm" type="button">연결</button>
+      <button id="roomRand" class="btn btn-ghost btn-sm" type="button" title="새 방 코드 만들기">🎲</button>
+    </div>
+    <div id="connBadge" class="badge badge-wait"><i></i><span>연결 중</span></div>
+  </div>
+</header>
+
+<main>
+  <!-- ================= 구급태블릿 (현장 대원) ================= -->
+  <section class="view" id="view-tablet">
+    <div class="pairbar panel">
+      <div class="pairbar-text">
+        <strong>기기 연결</strong>
+        <span>관제 PC에서 아래 링크를 열면 같은 방(<b id="pairRoom">1190</b>)으로 붙습니다.</span>
+      </div>
+      <div class="pairbar-actions">
+        <button class="btn" id="copyCtrl" type="button">관제 PC 링크 복사</button>
+        <button class="btn" id="qrCtrl" type="button">관제 QR</button>
+        <button class="btn btn-ghost" id="copyTablet" type="button">이 기기 링크 복사</button>
+        <button class="btn btn-ghost" id="qrTablet" type="button">이 기기 QR</button>
+      </div>
+    </div>
+
+    <div class="layout">
+      <div class="stack">
+        <!-- 1. 마이크 수음 시험 -->
+        <section class="panel mic">
+          <div class="panel-head">
+            <h2><span class="num">1</span>마이크 수음 시험</h2>
+            <span class="hint" id="micHint">마이크 권한이 필요합니다</span>
+          </div>
+
+          <div class="meter">
+            <div class="meter-bars" id="meterBars" aria-hidden="true"></div>
+            <div class="meter-meta">
+              <span id="meterDb">— dB</span>
+              <span id="meterPeak">최대 —</span>
+              <span id="meterState" class="meter-state">대기</span>
+            </div>
+          </div>
+
+          <div class="row">
+            <button class="btn btn-primary" id="micStart" type="button">마이크 켜기</button>
+            <button class="btn" id="micStop" type="button" disabled>마이크 끄기</button>
+            <button class="btn btn-rec" id="recStart" type="button" disabled>● 녹음 (최대 30초)</button>
+            <button class="btn" id="recStop" type="button" disabled>■ 중지</button>
+            <span class="rec-timer" id="recTimer">00:00 / 00:30</span>
+          </div>
+
+          <div class="rec-out">
+            <audio id="recAudio" class="audio hidden" controls></audio>
+            <a id="recDownload" class="btn btn-ghost hidden" download>녹음 파일 저장</a>
+            <span class="hint" id="recInfo"></span>
+          </div>
+
+          <div class="fallback">
+            <div class="fallback-title">마이크가 차단된 기기 · 녹음 파일 선택해서 듣기</div>
+            <input type="file" id="fileInput" accept="audio/*">
+            <div id="filePlayWrap" class="rec-out hidden">
+              <audio id="fileAudio" class="audio" controls></audio>
+              <span class="hint" id="fileName"></span>
+            </div>
+          </div>
+        </section>
+
+        <!-- 2. 실시간 STT -->
+        <section class="panel stt">
+          <div class="panel-head">
+            <h2><span class="num">2</span>실시간 한국어 음성인식</h2>
+            <span class="hint" id="sttHint">Chrome · 태블릿 권장</span>
+          </div>
+
+          <div class="notice hidden" id="sttUnsupported">
+            이 브라우저는 음성인식(Web Speech API)을 지원하지 않습니다. 아래 <b>수동 입력</b>과 <b>빠른 시연</b> 버튼으로 동일하게 시연할 수 있습니다.
+          </div>
+
+          <div class="row">
+            <div class="seg" id="speakerSeg" role="group" aria-label="화자 선택">
+              <button class="seg-btn active" data-speaker="환자" type="button">환자</button>
+              <button class="seg-btn" data-speaker="대원" type="button">대원</button>
+            </div>
+            <button class="btn btn-primary" id="sttStart" type="button">음성인식 시작</button>
+            <button class="btn" id="sttStop" type="button" disabled>중지</button>
+            <span class="hint" id="sttStatus"></span>
+          </div>
+
+          <div class="manual">
+            <input id="manualInput" type="text" placeholder="직접 입력 (예: 혈압 150에 95, 산소포화도 93%)" autocomplete="off">
+            <button class="btn" id="manualSend" type="button">기록</button>
+          </div>
+
+          <div class="demo">
+            <div class="demo-title">빠른 시연 문진</div>
+            <div class="demo-btns" id="demoBtns"></div>
+            <div class="row">
+              <button class="btn btn-ghost" id="demoAuto" type="button">▶ 4단계 자동 진행</button>
+              <span class="hint">버튼을 누르면 로그와 환자카드가 동시에 채워집니다</span>
+            </div>
+          </div>
+
+          <div class="log-wrap">
+            <div class="log-head">
+              <span>문진 로그 <b id="tabletLogCount">0</b></span>
+              <button class="btn btn-tiny" id="logClear" type="button">비우기</button>
+            </div>
+            <div class="log" id="tabletLog">
+              <div class="empty">아직 기록이 없습니다. 음성인식·수동 입력·빠른 시연으로 시작하세요.</div>
+            </div>
+            <div class="live-line" id="tabletLive"></div>
+          </div>
+        </section>
+      </div>
+
+      <!-- 환자카드 -->
+      <aside class="stack">
+        <section class="panel card-panel">
+          <div class="panel-head">
+            <h2><span class="num">3</span>환자카드 <small>자동 추출 · 수정 가능</small></h2>
+            <div class="row tight">
+              <span class="pulse-dot" id="cardSyncDot" title="관제 PC 전송 상태"></span>
+              <button class="btn btn-tiny" id="cardReset" type="button">초기화</button>
+            </div>
+          </div>
+
+          <div class="card-sev" id="sevBanner">
+            <span class="sev-label">중증도</span>
+            <select id="f-severity" aria-label="중증도">
+              <option value="">미정</option>
+              <option value="위급">위급 (Red)</option>
+              <option value="중증">중증 (Orange)</option>
+              <option value="중간">중간 (Yellow)</option>
+              <option value="경증">경증 (Green)</option>
+            </select>
+            <span class="sev-auto" id="sevAuto"></span>
+          </div>
+
+          <div class="fields">
+            <label class="field"><span>나이</span>
+              <div class="with-unit"><input id="f-age" type="number" min="0" max="120" placeholder="—"><em>세</em></div>
+            </label>
+            <label class="field"><span>성별</span>
+              <select id="f-sex">
+                <option value="">미상</option><option value="남">남</option><option value="여">여</option>
+              </select>
+            </label>
+            <label class="field wide"><span>주증상</span>
+              <div class="chips" id="symptomChips"><span class="chip-empty">발화에서 자동 추출됩니다</span></div>
+              <div class="chip-add">
+                <input id="symptomInput" type="text" placeholder="증상 직접 추가 후 Enter">
+              </div>
+            </label>
+            <label class="field wide"><span>발병 경과</span>
+              <input id="f-onset" type="text" placeholder="예: 10분 전">
+            </label>
+            <div class="field wide vitals">
+              <span class="vitals-title">활력징후</span>
+              <div class="vitals-grid">
+                <label><span>혈압</span><div class="with-unit"><input id="f-sys" type="number" inputmode="numeric" placeholder="수축기"><em>/</em><input id="f-dia" type="number" inputmode="numeric" placeholder="이완기"><em>mmHg</em></div></label>
+                <label><span>맥박</span><div class="with-unit"><input id="f-pulse" type="number" inputmode="numeric" placeholder="—"><em>bpm</em></div></label>
+                <label><span>산소포화도</span><div class="with-unit"><input id="f-spo2" type="number" inputmode="numeric" placeholder="—"><em>%</em></div></label>
+                <label><span>체온</span><div class="with-unit"><input id="f-temp" type="number" step="0.1" inputmode="decimal" placeholder="—"><em>℃</em></div></label>
+              </div>
+            </div>
+            <label class="field wide"><span>메모</span>
+              <textarea id="f-memo" rows="2" placeholder="현장 특이사항·이송 병원 등"></textarea>
+            </label>
+          </div>
+
+          <div class="card-foot">
+            <span class="hint" id="cardUpdated">마지막 수정 —</span>
+            <span class="hint" id="cardSent"></span>
+          </div>
+        </section>
+
+        <section class="panel guide">
+          <div class="panel-head"><h2>시연 순서</h2></div>
+          <ol class="steps">
+            <li><b>관제 PC</b>에서 <code>?mode=control&amp;room=<span class="room-slot">1190</span></code> 링크를 엽니다.</li>
+            <li>태블릿에서 <b>마이크 켜기</b> → 파형이 움직이는지 확인합니다.</li>
+            <li><b>녹음</b>을 5~10초 하고 <b>중지</b> → 바로 재생해 봅니다.</li>
+            <li><b>음성인식 시작</b> 후 문진하거나 <b>빠른 시연</b>을 누릅니다.</li>
+            <li>관제 PC의 <b>환자카드·문진 로그</b>가 즉시 바뀌는지 확인합니다.</li>
+          </ol>
+        </section>
+      </aside>
+    </div>
+  </section>
+
+  <!-- ================= 관제 PC (수신 모니터) ================= -->
+  <section class="view" id="view-control">
+    <div class="pairbar panel">
+      <div class="pairbar-text">
+        <strong>수신 대기 · 방 <b id="ctrlRoom">1190</b></strong>
+        <span>태블릿에서 같은 방 코드로 보내면 아래에 실시간 반영됩니다.</span>
+      </div>
+      <div class="pairbar-actions">
+        <button class="btn" id="copyTablet2" type="button">태블릿 링크 복사</button>
+        <button class="btn" id="qrTablet2" type="button">태블릿 QR</button>
+        <button class="btn btn-ghost" id="ctrlFull" type="button">전체화면</button>
+      </div>
+    </div>
+
+    <div class="layout ctrl">
+      <section class="panel ctrl-card">
+        <div class="panel-head">
+          <h2>관제 환자카드</h2>
+          <span class="hint" id="ctrlCardUpdated">수신 대기</span>
+        </div>
+
+        <div class="ctrl-sev" id="ctrlSev"><span>중증도</span><b>—</b></div>
+
+        <div class="ctrl-fields">
+          <div class="cf"><span>나이</span><b id="c-age">—</b></div>
+          <div class="cf"><span>성별</span><b id="c-sex">—</b></div>
+          <div class="cf wide"><span>주증상</span><div class="chips" id="c-symptoms"><span class="chip-empty">—</span></div></div>
+          <div class="cf wide"><span>발병 경과</span><b id="c-onset">—</b></div>
+          <div class="cf"><span>혈압</span><b id="c-bp">—</b></div>
+          <div class="cf"><span>맥박</span><b id="c-pulse">—</b></div>
+          <div class="cf"><span>산소포화도</span><b id="c-spo2">—</b></div>
+          <div class="cf"><span>체온</span><b id="c-temp">—</b></div>
+          <div class="cf wide"><span>메모</span><b id="c-memo" class="memo">—</b></div>
+        </div>
+
+        <div class="ctrl-card-foot">
+          <span class="hint" id="ctrlCardTime">—</span>
+          <div class="row tight">
+            <button class="btn btn-tiny" id="ctrlCardCopy" type="button">카드 복사</button>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel ctrl-log">
+        <div class="panel-head">
+          <h2>실시간 문진 로그</h2>
+          <span class="hint"><b id="ctrlLogCount">0</b>건</span>
+        </div>
+        <div class="log big" id="ctrlLog">
+          <div class="empty">태블릿의 발화를 기다리는 중입니다…</div>
+        </div>
+        <div class="live-line" id="ctrlLive"></div>
+        <div class="row">
+          <button class="btn" id="ctrlCopyLog" type="button">로그 복사</button>
+          <button class="btn btn-ghost" id="ctrlCsv" type="button">CSV 저장</button>
+          <button class="btn btn-ghost" id="ctrlClear" type="button">지우기</button>
+        </div>
+      </section>
+    </div>
+
+    <div class="ctrl-status panel">
+      <div><span class="k">녹음 상태</span><b id="ctrlRec">대기</b></div>
+      <div><span class="k">마지막 수신</span><b id="ctrlLast">—</b></div>
+      <div><span class="k">지연</span><b id="ctrlLatency">—</b></div>
+      <div><span class="k">연결</span><b id="ctrlConn">연결 중</b></div>
+    </div>
+  </section>
+</main>
+
+<div class="modal hidden" id="qrModal" role="dialog" aria-modal="true" aria-labelledby="qrTitle">
+  <div class="modal-card">
+    <div class="modal-head"><b id="qrTitle">QR 코드</b><button class="btn btn-ghost btn-sm" id="qrClose" type="button">닫기</button></div>
+    <div class="qr-box" id="qrBox"></div>
+    <div class="qr-url" id="qrUrl"></div>
+    <div class="row"><button class="btn" id="qrCopy" type="button">링크 복사</button></div>
+  </div>
+</div>
+
+<div class="toast hidden" id="toast"></div>
+
+<script src="vendor/supabase.js"></script>
+<script src="vendor/qrcode.js"></script>
+<script src="config.js"></script>
+<script src="app.js?v=1"></script>
+</body>
+</html>
