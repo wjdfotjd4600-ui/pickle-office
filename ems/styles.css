@@ -354,13 +354,14 @@ body.mode-control .empty{color:#6f88a3}
 @keyframes sheetIn{from{transform:translateY(14px);opacity:.6}to{transform:translateY(0);opacity:1}}
 .sheet-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:10px;font-size:15px}
 .sheet-head .btn-ghost{background:var(--line-2);border-color:var(--line);color:var(--ink-2)}
-.sheet-body{font-size:13.5px;color:var(--ink-2);line-height:1.6}
+.sheet-card{color:var(--ink)}
+.sheet-body{font-size:13.5px;color:#3d4d62;line-height:1.6}
+.sheet-body .kbd{color:var(--ink)}
 .sheet-body ol{margin:4px 0 0;padding-left:19px}
 .sheet-body li{margin:3px 0}
 .sheet-body b{color:var(--ink)}
 .sheet-body .kbd{display:inline-block;padding:1px 6px;border:1px solid var(--line);border-bottom-width:2px;border-radius:6px;background:#f7fafd;font-weight:800;color:var(--ink);font-size:12px}
 .sheet-foot{display:flex;justify-content:center;margin-top:12px}
-body.mode-control .sheet-body{color:#b9c9dc}
 @media (min-width:721px){.sheet{align-items:center}.sheet-card{border-radius:16px}}
 
 /* ---------- responsive ---------- */
