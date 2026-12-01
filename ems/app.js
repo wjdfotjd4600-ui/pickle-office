@@ -224,6 +224,10 @@
   /* ============================================================ 카드 렌더 */
   var SEV_CLASS = { '위급': 'severe', '중증': 'severe', '중간': 'mid', '경증': 'mild' };
 
+  function cardHasData(c) {
+    return !!(c.age || c.sex || c.onset || c.sys || c.dia || c.pulse || c.spo2 || c.temp || c.severity || c.memo || (c.symptoms && c.symptoms.length));
+  }
+
   function renderTabletCard(changed) {
     var c = S.card;
     var map = { age: '#f-age', sex: '#f-sex', onset: '#f-onset', sys: '#f-sys', dia: '#f-dia', pulse: '#f-pulse', spo2: '#f-spo2', temp: '#f-temp', severity: '#f-severity', memo: '#f-memo' };
@@ -254,7 +258,7 @@
         if (ch) { ch.classList.remove('flash'); void ch.offsetWidth; ch.classList.add('flash'); }
       }
     }
-    $('#cardUpdated').textContent = S.cardUpdated ? '마지막 수정 ' + fmtTime(S.cardUpdated) : '마지막 수정 —';
+    $('#cardUpdated').textContent = (S.cardUpdated && cardHasData(c)) ? '마지막 수정 ' + fmtTime(S.cardUpdated) : '마지막 수정 —';
   }
 
   function renderSymptoms(sel) {
@@ -286,8 +290,8 @@
     sevBox.setAttribute('data-sev', eff || '');
     sevBox.querySelector('b').textContent = eff ? (eff === '위급' ? '위급 RED' : eff === '중증' ? '중증 ORANGE' : eff === '중간' ? '중간 YELLOW' : '경증 GREEN') : '—';
     renderSymptoms('#c-symptoms');
-    $('#ctrlCardUpdated').textContent = S.cardUpdated ? '업데이트 ' + fmtTime(S.cardUpdated) : '수신 대기';
-    $('#ctrlCardTime').textContent = S.cardUpdated ? '태블릿 수정 시각 ' + fmtTime(S.cardUpdated) : '—';
+    $('#ctrlCardUpdated').textContent = (cardHasData(c) && S.cardUpdated) ? '업데이트 ' + fmtTime(S.cardUpdated) : '수신 대기';
+    $('#ctrlCardTime').textContent = (cardHasData(c) && S.cardUpdated) ? '태블릿 수정 시각 ' + fmtTime(S.cardUpdated) : '—';
 
     var fieldMap = { age: '#c-age', sex: '#c-sex', onset: '#c-onset', symptoms: '#c-symptoms', memo: '#c-memo' };
     (changed || []).forEach(function (k) {
