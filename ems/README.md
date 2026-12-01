@@ -54,6 +54,8 @@
 
 ## 4. 동작 구조
 
+> ⚠ **시연용 앱입니다.** Supabase Broadcast 채널은 방 코드를 아는 사람이면 누구나 볼 수 있는 공개 채널입니다. 실제 환자 이름·주민번호·연락처 같은 개인정보는 입력하지 말고, 시연용 가상 환자 정보로만 테스트하세요. 종이 환자카드를 메모지 삼아 쓰지 마세요.
+
 - 정적 페이지(GitHub Pages) + **Supabase Realtime Broadcast** 채널 `ems-demo-<방코드>`
 - DB 테이블을 만들지 않고 Broadcast 이벤트만 사용합니다. (프로젝트: `pickle-office`)
 - 이벤트: `log`, `live`, `card`, `rec`, `ping`/`pong`(지연), `request-state`/`state`(재접속 시 동기화)

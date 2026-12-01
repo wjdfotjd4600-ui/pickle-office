@@ -385,7 +385,7 @@
     if (p.age !== null && p.age !== undefined) {
       if (String(c.age) !== String(p.age)) { patch.age = String(p.age); }
     }
-    if (p.onset && p.onset !== c.onset) patch.onset = p.onset;
+    if (p.onset && !c.onset) patch.onset = p.onset;
     ['sys', 'dia', 'pulse', 'spo2', 'temp', 'glucose'].forEach(function (k) {
       if (p[k] !== undefined && p[k] !== '') {
         if (k === 'glucose') { return; }
