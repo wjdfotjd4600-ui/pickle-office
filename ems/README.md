@@ -2,9 +2,11 @@
 
 사내 소방대 구급대원용 **로그인 없는 독립 웹앱**입니다. 태블릿에서 문진(음성/수동/시연)하면 관제 PC에 환자카드와 문진 로그가 실시간으로 뜹니다.
 
-- **앱 주소**: https://wjdfotjd4600-ui.github.io/ems-triage-demo/
-- **태블릿(현장 대원)**: `?mode=tablet&room=1190`
-- **관제 PC(수신 모니터)**: `?mode=control&room=1190`
+- **앱 주소**: https://wjdfotjd4600-ui.github.io/pickle-office/ems/
+- **태블릿(현장 대원)**: `?mode=tablet&room=1190` → https://wjdfotjd4600-ui.github.io/pickle-office/ems/?mode=tablet&room=1190
+- **관제 PC(수신 모니터)**: `?mode=control&room=1190` → https://wjdfotjd4600-ui.github.io/pickle-office/ems/?mode=control&room=1190
+
+> 저장소: `wjdfotjd4600-ui/pickle-office` 의 **`ems/` 폴더**. (Pickle의 GitHub 앱 토큰에는 저장소 생성 권한이 없어 `ems-triage-demo` 새 저장소 대신 기존 Pages 사이트 하위 경로로 올렸습니다. 전용 저장소로 옮기려면 아래 7번 참고.)
 
 로그인·앱 설치가 필요 없습니다. Chrome(태블릿/PC) 기준으로 만들었습니다.
 
@@ -12,8 +14,8 @@
 
 ## 1. 두 기기 붙이기 (방 코드)
 
-1. 태블릿에서 `https://wjdfotjd4600-ui.github.io/ems-triage-demo/?mode=tablet&room=1190` 접속
-2. 관제 PC에서 `https://wjdfotjd4600-ui.github.io/ems-triage-demo/?mode=control&room=1190` 접속
+1. 태블릿에서 `https://wjdfotjd4600-ui.github.io/pickle-office/ems/?mode=tablet&room=1190` 접속
+2. 관제 PC에서 `https://wjdfotjd4600-ui.github.io/pickle-office/ems/?mode=control&room=1190` 접속
 3. 상단 **방 코드**가 양쪽 모두 `1190`인지 확인 (바꾸려면 4자리 입력 후 `연결`)
 4. 태블릿의 **관제 PC 링크 복사 / 관제 QR** 로 PC에 주소를 옮기면 편합니다.
 5. 우측 상단 배지가 **실시간 연결됨**(초록)이면 준비 완료.
@@ -81,3 +83,17 @@
 python3 -m http.server 8080
 # http://localhost:8080/?mode=tablet&room=1190
 ```
+
+## 7. 전용 저장소(`ems-triage-demo`)로 옮기기
+
+GitHub 웹에서 `wjdfotjd4600-ui/ems-triage-demo` (Public) 저장소를 만든 뒤:
+
+```bash
+cd work/ems-triage-demo          # 이 앱의 독립 소스 폴더
+ git remote add origin https://github.com/wjdfotjd4600-ui/ems-triage-demo.git
+git push -u origin main
+gh api -X POST repos/wjdfotjd4600-ui/ems-triage-demo/pages \
+  -f 'source[branch]=main' -f 'source[path]=/'
+```
+
+그러면 주소가 `https://wjdfotjd4600-ui.github.io/ems-triage-demo/` 로 바뀝니다. (지금 주소도 그대로 동작합니다.)
