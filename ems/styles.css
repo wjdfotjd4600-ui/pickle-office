@@ -338,6 +338,31 @@ body.mode-control .empty{color:#6f88a3}
 }
 @keyframes toastIn{from{opacity:0;transform:translate(-50%,8px)}to{opacity:1;transform:translate(-50%,0)}}
 
+/* ---------- PWA 설치 버튼 / 설치 안내 ---------- */
+.btn-install{
+  background:#12c580;border-color:#12c580;color:#04281b;font-weight:800;
+  box-shadow:0 4px 14px rgba(18,197,128,.32);
+}
+.btn-install:hover{background:#17d98e;border-color:#17d98e;color:#04281b}
+.btn-install[hidden]{display:none}
+.sheet{position:fixed;inset:0;z-index:110;display:flex;align-items:flex-end;justify-content:center;padding:0;background:rgba(6,14,24,.55);backdrop-filter:blur(2px)}
+.sheet-card{
+  width:min(520px,100%);background:#fff;color:var(--ink);border-radius:18px 18px 0 0;
+  padding:16px 16px calc(16px + env(safe-area-inset-bottom));box-shadow:0 -12px 44px rgba(0,0,0,.32);
+  animation:sheetIn .18s ease;
+}
+@keyframes sheetIn{from{transform:translateY(14px);opacity:.6}to{transform:translateY(0);opacity:1}}
+.sheet-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:10px;font-size:15px}
+.sheet-head .btn-ghost{background:var(--line-2);border-color:var(--line);color:var(--ink-2)}
+.sheet-body{font-size:13.5px;color:var(--ink-2);line-height:1.6}
+.sheet-body ol{margin:4px 0 0;padding-left:19px}
+.sheet-body li{margin:3px 0}
+.sheet-body b{color:var(--ink)}
+.sheet-body .kbd{display:inline-block;padding:1px 6px;border:1px solid var(--line);border-bottom-width:2px;border-radius:6px;background:#f7fafd;font-weight:800;color:var(--ink);font-size:12px}
+.sheet-foot{display:flex;justify-content:center;margin-top:12px}
+body.mode-control .sheet-body{color:#b9c9dc}
+@media (min-width:721px){.sheet{align-items:center}.sheet-card{border-radius:16px}}
+
 /* ---------- responsive ---------- */
 @media (max-width:1100px){
   .layout{grid-template-columns:1fr}
@@ -371,7 +396,7 @@ body.mode-control .empty{color:#6f88a3}
   .ctrl-fields{grid-template-columns:1fr}
 }
 @media print{
-  .topbar,.pairbar,.guide,.demo,.mic,.stt,.modal,.toast{display:none!important}
+  .topbar,.pairbar,.guide,.demo,.mic,.stt,.modal,.toast,.sheet{display:none!important}
   body{background:#fff}
   .layout.ctrl{grid-template-columns:1fr}
   .panel{box-shadow:none;border:1px solid #ccc}

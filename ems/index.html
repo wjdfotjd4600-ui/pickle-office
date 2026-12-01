@@ -5,7 +5,19 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#0d1b2a">
 <title>구급 문진 · 관제 실시간 시연</title>
-<link rel="stylesheet" href="styles.css?v=5">
+
+<!-- 설치형 웹앱(PWA) -->
+<link rel="manifest" href="./manifest.webmanifest">
+<meta name="application-name" content="구급문진">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<meta name="apple-mobile-web-app-title" content="구급문진">
+<link rel="apple-touch-icon" sizes="180x180" href="./icons/apple-touch-icon.png">
+<link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png">
+<link rel="icon" type="image/png" sizes="64x64" href="./icons/favicon-64.png">
+
+<link rel="stylesheet" href="styles.css?v=6">
 </head>
 <body class="mode-tablet">
 
@@ -21,6 +33,7 @@
   </div>
 
   <div class="topbar-right">
+    <button id="installBtn" class="btn btn-install btn-sm" type="button" hidden>📲 앱 설치</button>
     <div class="room">
       <label for="roomInput">방 코드</label>
       <input id="roomInput" inputmode="numeric" maxlength="4" autocomplete="off" aria-label="4자리 방 코드">
@@ -291,6 +304,19 @@
   </div>
 </div>
 
+<div class="sheet hidden" id="installSheet" role="dialog" aria-modal="true" aria-labelledby="installTitle">
+  <div class="sheet-card">
+    <div class="sheet-head">
+      <b id="installTitle">📲 홈 화면에 앱으로 설치</b>
+      <button class="btn btn-ghost btn-sm" id="installClose" type="button">닫기</button>
+    </div>
+    <div class="sheet-body" id="installBody"></div>
+    <div class="sheet-foot">
+      <button class="btn btn-primary hidden" id="installNow" type="button">지금 설치</button>
+    </div>
+  </div>
+</div>
+
 <div class="toast hidden" id="toast"></div>
 
 <script src="vendor/supabase.js"></script>
@@ -302,6 +328,6 @@ window.addEventListener('unhandledrejection', function (e) { window.__errs.push(
 </script>
 <script src="vendor/qrcode.js"></script>
 <script src="config.js"></script>
-<script src="app.js?v=5"></script>
+<script src="app.js?v=6"></script>
 </body>
 </html>

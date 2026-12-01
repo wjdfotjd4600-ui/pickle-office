@@ -1180,6 +1180,151 @@
     });
   }
 
+  /* ============================================================ PWA (설치형 앱) */
+  var installEvt = null;          // beforeinstallprompt 로 잡아둔 설치 프롬프트
+  var guidePlatform = 'other';
+
+  function isStandalone() {
+    try {
+      if (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) return true;
+      if (window.matchMedia && window.matchMedia('(display-mode: fullscreen)').matches) return true;
+    } catch (e) { /* 무시 */ }
+    return window.navigator.standalone === true;
+  }
+
+  function platform() {
+    var ua = navigator.userAgent || '';
+    var touch = navigator.maxTouchPoints || 0;
+    if (/iPhone|iPad|iPod/.test(ua)) return 'ios';
+    if (/Macintosh/.test(ua) && touch > 1) return 'ios';          // iPadOS 13+ (데스크탑 UA)
+    if (/Android/.test(ua)) return 'android';
+    if (/Windows|Macintosh|Linux|CrOS/.test(ua)) return 'desktop';
+    return 'other';
+  }
+
+  function refreshInstallBtn() {
+    var btn = $('#installBtn');
+    if (!btn) return;
+    var show = !isStandalone();                                   // 이미 앱으로 실행 중이면 숨김
+    btn.hidden = !show;
+    btn.classList.toggle('hidden', !show);
+    if (!show) return;
+    if (installEvt) { btn.textContent = '📲 앱 설치'; btn.title = '한 번 누르면 설치됩니다'; }
+    else if (platform() === 'ios') { btn.textContent = '📲 홈 화면에 추가'; btn.title = 'Safari 공유 → 홈 화면에 추가'; }
+    else { btn.textContent = '📲 앱 설치'; btn.title = '설치 방법 보기'; }
+  }
+
+  function installGuideHtml(p, canPrompt) {
+    if (canPrompt) {
+      return '<p><b>지금 설치</b>를 누르면 바로 앱으로 설치됩니다.</p>' +
+        '<p>설치하면 주소창 없이 전체화면으로 열리고, 홈 화면·바탕화면 아이콘으로 바로 시작합니다.</p>';
+    }
+    if (p === 'ios') {
+      return '<p><b>Safari</b>로 이 페이지를 열어야 설치할 수 있습니다. (iPhone·iPad의 Chrome·네이버·카카오톡 안에서는 불가)</p>' +
+        '<ol><li>화면 아래(위)의 <span class="kbd">공유</span> 버튼을 누릅니다</li>' +
+        '<li>목록을 내려 <b>홈 화면에 추가</b>를 선택</li>' +
+        '<li>오른쪽 위 <b>추가</b>를 누릅니다</li></ol>' +
+        '<p style="margin-top:8px">설치 후 홈 화면의 <b>구급문진</b> 아이콘으로 열면 주소창 없는 앱 화면이 됩니다.</p>';
+    }
+    if (p === 'android') {
+      return '<p><b>Chrome</b> 기준입니다.</p>' +
+        '<ol><li>오른쪽 위 <span class="kbd">⋮</span> 메뉴를 누릅니다</li>' +
+        '<li><b>앱 설치</b> 또는 <b>홈 화면에 추가</b>를 선택</li>' +
+        '<li><b>설치</b>를 누릅니다</li></ol>' +
+        '<p style="margin-top:8px">삼성 인터넷은 메뉴 → <b>페이지를 홈 화면에 추가</b>를 사용합니다.</p>';
+    }
+    if (p === 'desktop') {
+      return '<p>Chrome·Edge 기준입니다.</p>' +
+        '<ol><li>주소창 오른쪽의 <b>설치 아이콘</b>(모니터·⊕)을 누르거나</li>' +
+        '<li><span class="kbd">⋮</span> 메뉴 → <b>저장 및 공유</b> → <b>페이지를 앱으로 설치</b></li></ol>' +
+        '<p style="margin-top:8px">설치하면 관제 PC 화면을 창 없는 전체화면 앱으로 띄울 수 있습니다.</p>';
+    }
+    return '<p>이 브라우저는 자동 설치를 지원하지 않습니다. 브라우저 메뉴에서 <b>홈 화면에 추가</b>·<b>앱 설치</b>를 찾아보세요.</p>';
+  }
+
+  function openInstallGuide() {
+    var sheet = $('#installSheet');
+    if (!sheet) return;
+    guidePlatform = platform();
+    $('#installBody').innerHTML = installGuideHtml(guidePlatform, !!installEvt);
+    $('#installNow').classList.toggle('hidden', !installEvt);
+    sheet.classList.remove('hidden');
+  }
+
+  function closeInstallGuide() {
+    var sheet = $('#installSheet');
+    if (sheet) sheet.classList.add('hidden');
+  }
+
+  function runInstallPrompt() {
+    if (!installEvt) { openInstallGuide(); return; }
+    var evt = installEvt;
+    installEvt = null;
+    closeInstallGuide();
+    try { evt.prompt(); } catch (e) { openInstallGuide(); return; }
+    var done = function (res) {
+      if (res && res.outcome === 'accepted') toast('앱을 설치했습니다 — 홈 화면 아이콘으로 실행하세요');
+      else toast('설치를 취소했습니다 — 나중에 📲 앱 설치로 다시 할 수 있습니다');
+      refreshInstallBtn();
+    };
+    if (evt.userChoice && evt.userChoice.then) evt.userChoice.then(done, done);
+    else done(null);
+  }
+
+  window.addEventListener('beforeinstallprompt', function (e) {
+    e.preventDefault();                    // 브라우저 기본 미니 배너 대신 헤더 버튼으로 안내
+    installEvt = e;
+    refreshInstallBtn();
+  });
+
+  window.addEventListener('appinstalled', function () {
+    installEvt = null;
+    closeInstallGuide();
+    toast('앱을 설치했습니다 — 홈 화면 아이콘으로 실행하세요');
+    refreshInstallBtn();
+  });
+
+  function registerSw() {
+    if (!('serviceWorker' in navigator)) return;
+    var https = location.protocol === 'https:';
+    var local = location.hostname === 'localhost' || location.hostname === '127.0.0.1';
+    if (!https && !local) return;
+    navigator.serviceWorker.register('./sw.js', { scope: './', updateViaCache: 'none' }).then(function (reg) {
+      window.__swReg = reg;                                    // 진단용
+      var hadController = !!navigator.serviceWorker.controller;
+      navigator.serviceWorker.addEventListener('controllerchange', function () {
+        if (hadController) toast('앱이 새 버전으로 업데이트되었습니다');
+        hadController = true;
+      });
+      reg.addEventListener('updatefound', function () {
+        var sw = reg.installing;
+        if (!sw) return;
+        sw.addEventListener('statechange', function () {
+          if (sw.state === 'installed' && reg.active) toast('새 버전이 준비되었습니다 — 화면을 새로고침하면 적용됩니다');
+        });
+      });
+    }).catch(function (err) {
+      console.warn('[PWA] 서비스워커 등록 실패:', err && err.message ? err.message : err);
+    });
+  }
+
+  function initPwa() {
+    refreshInstallBtn();
+    var btn = $('#installBtn');
+    if (btn) btn.addEventListener('click', function () { installEvt ? runInstallPrompt() : openInstallGuide(); });
+    var now = $('#installNow');
+    if (now) now.addEventListener('click', runInstallPrompt);
+    var close = $('#installClose');
+    if (close) close.addEventListener('click', closeInstallGuide);
+    var sheet = $('#installSheet');
+    if (sheet) sheet.addEventListener('click', function (e) { if (e.target === sheet) closeInstallGuide(); });
+    document.addEventListener('keydown', function (e) { if (e.key === 'Escape') closeInstallGuide(); });
+    try {
+      window.matchMedia('(display-mode: standalone)').addEventListener('change', refreshInstallBtn);
+    } catch (e) { /* 구형 브라우저 무시 */ }
+    registerSw();
+  }
+
   /* ============================================================ tick */
   function tick() {
     var last = $('#ctrlLast');
@@ -1210,6 +1355,7 @@
     if (!SR) $('#sttHint').textContent = '음성인식 미지원';
     setConn('connecting');
     initRealtime();
+    initPwa();
     setInterval(tick, 1000);
   }
 
