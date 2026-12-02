@@ -467,7 +467,7 @@ body.mode-control .empty{color:#6f88a3}
 .vitals-grid label .ev{font-size:10px}
 .chip.present{background:var(--accent-2);color:#0a5c9e;border-color:#c9e2fb}
 .chip.absent{background:#f1f4f8;color:#7d8ba0;border-color:#dde4ee;text-decoration:line-through;text-decoration-thickness:1px}
-.chip.absent::before{content:'없음 · ';text-decoration:none;font-size:10px;font-weight:800;color:#98a6b8}
+
 
 /* 재확인 */
 .recheck{margin-bottom:10px;border:1px solid #efdfa4;background:var(--yellow-2);color:#7a5a12;border-radius:10px;padding:9px 11px;font-size:12.5px}

@@ -7,6 +7,7 @@
    ===================================================================== */
 (function () {
   'use strict';
+  window.__emsBuild = 'v2.1-2026-12-02';
 
   var CFG = window.EMS_CONFIG || {};
   var $ = function (s, r) { return (r || document).querySelector(s); };
@@ -1839,7 +1840,7 @@
           sttRestart = setTimeout(function () {
             try { recog.start(); } catch (e) { ses.sttState = 'error'; ses.sttNote = '재시작 실패'; renderSessionStates(); }
           }, 250);
-        } else {
+        } else if (ses.sttState !== 'error') {
           setSttUi(false);
         }
       };
@@ -1939,6 +1940,7 @@
     if (note) {
       if (ses.active && ses.recState === 'recording' && ses.sttState === 'error') note.textContent = '녹음 중 · 문자 변환 중단 (' + (ses.sttNote || '음성인식 오류') + ') — 녹음은 계속되고 있습니다. 종료 후 Whisper로 변환할 수 있습니다.';
       else if (ses.active && ses.recState === 'recording') note.textContent = '녹음 중 · 문자 변환 중 — 문장이 끝날 때마다 카드와 관제가 갱신됩니다. ‘문진 종료’까지 제한 없이 이어집니다.';
+      else if (ses.active && (ses.micState === 'denied' || ses.recState === 'error')) note.textContent = '마이크 권한이 차단되어 녹음·문자 변환이 불가합니다 — 녹음 파일 선택, 직접 입력 또는 시연으로 기록할 수 있습니다.';
       else if (ses.active && ses.recState !== 'recording') note.textContent = '문진 중 · 마이크/녹음 상태를 확인하세요. 직접 입력·시연으로도 기록할 수 있습니다.';
       else if (!ses.active && ses.recState === 'done') note.textContent = '문진 종료 · 녹음 완료. API 키가 있으면 Whisper로 전체 문자 변환을 할 수 있습니다.';
       else note.textContent = '‘문진 시작’을 누르면 녹음과 한국어 음성인식이 동시에 시작됩니다. 30초 제한 없이 ‘문진 종료’까지 이어집니다.';
