@@ -1772,8 +1772,10 @@
     if (st) {
       var s = (S.remoteSession && S.mode === 'control') ? S.remoteSession : sessionPublic();
       var map = { on: '변환 중', off: '대기', error: '중단', unsupported: '미지원', idle: '대기' };
-      st.textContent = (s && s.active ? '녹음 중 · ' : '') + (map[s && s.stt] || '대기');
-      st.className = (s && s.stt === 'on') ? 'ok' : (s && s.stt === 'error') ? 'rec-live' : '';
+      var head = '';
+      if (s && s.active) head = s.rec === 'recording' ? '녹음 중 · ' : s.rec === 'error' ? '문진 중(녹음 실패) · ' : '문진 중 · ';
+      st.textContent = head + (map[s && s.stt] || '대기');
+      st.className = (s && s.stt === 'on') ? 'ok' : (s && (s.stt === 'error' || s.rec === 'error')) ? 'rec-live' : '';
     }
   }
 
@@ -1882,7 +1884,13 @@
     var btn = $('#sessionStart'); if (btn) btn.disabled = true;
     var stop = $('#sessionStop'); if (stop) stop.disabled = false;
     var timer = $('#sessionTimer'); if (timer) timer.classList.add('rec');
-    startMic().catch(function () { /* 상태 표시로 안내 */ });
+    startMic().catch(function () {
+      if (ses.sttState === 'idle' || ses.sttState === 'on') {
+        ses.sttState = 'error';
+        ses.sttNote = '마이크 없음';
+        renderSessionStates();
+      }
+    });
     startRecording();
     startStt();
     scheduleProvisional();
