@@ -655,7 +655,7 @@ select#modelSelect{border:1px solid var(--line);border-radius:9px;padding:9px 10
 .received-row input{flex:1}
 .content-row{display:flex;gap:6px;align-items:flex-start}
 .content-row textarea{flex:1}
-.person-grid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px;border:1px solid var(--line-2);border-radius:9px;padding:7px 8px;background:#fafcff}
+.person-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;border:1px solid var(--line-2);border-radius:9px;padding:7px 8px;background:#fafcff}
 .person-title{grid-column:1/-1;font-size:10.5px;font-weight:800;color:var(--ink-2)}
 .person-grid label{display:flex;flex-direction:column;gap:2px;font-size:10px;font-weight:700;color:var(--ink-3);min-width:0}
 .person-grid input{padding:5px 6px;font-size:11.5px}
