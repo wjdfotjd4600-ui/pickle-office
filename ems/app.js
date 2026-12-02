@@ -2213,7 +2213,7 @@
       if (r !== recog) return;
       stt.running = false;
       stt.lastEndAt = Date.now();
-      if (!stt.want) { setSttUi(false); return; }
+      if (!stt.want) { if (ses.sttState !== 'error') setSttUi(false); return; }
       if (ses.sttState !== 'error') {
         ses.sttState = 'restart';
         renderSessionStates();
