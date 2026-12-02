@@ -310,7 +310,7 @@
   var NEG_RE = /(안\s*(?:아프|아파|아픈|쉬|나|됩|좋)|아프지\s*않|아픈\s*적\s*없|없(?:어|습니다|어요|음)|아니(?:요|에요|다|야)|아뇨|괜찮|전혀\s*(?:안|없)|못\s*(?:느끼|쉬))/;
 
   function clauseSplit(t) {
-    return String(t).split(/[.?!,;]+|(?:는데|지만|으나|면서|고\s+)/).map(function (s) { return s.trim(); }).filter(Boolean);
+    return String(t).split(/[.?!,;]+|(?:는데|데\s+|지만|으나|면서|고\s+)/).map(function (s) { return s.trim(); }).filter(Boolean);
   }
 
   function detectSymptoms(text) {
@@ -387,7 +387,7 @@
     if (/(아니라|아니에요|아닙니다|잘못\s*(말|알)|정정|다시\s*말|말씀하신\s*게\s*아니)/.test(t) && /\d/.test(t)) return '정정';
     if (/(시고|이시고|하시고|거죠|맞죠|그렇죠|신고하신|말씀하신)/.test(t)) return '복창';
     if (countQuestions(t) > 0) return '질문';
-    if (/^(네|예|응|아니요|아뇨|아니|맞아요|맞습니다|없어요|있어요|괜찮아요|안\s*아파요|못\s*해요)/.test(t) ||
+    if (/^(네|예|응|아니요|아뇨|아니|맞아요|맞습니다|없어요|있어요|괜찮아요|안\s*아파요|못\s*해요)(?=[\s,.!?]|$)/.test(t) ||
         /(없어요|있어요|맞아요|아니에요|괜찮아요|모르겠어요)$/.test(t)) return '답변';
     return '진술';
   }
