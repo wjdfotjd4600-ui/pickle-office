@@ -7,7 +7,7 @@
    ===================================================================== */
 (function () {
   'use strict';
-  window.__emsBuild = 'v2.2-2026-12-02';
+  window.__emsBuild = 'v2.3-2026-12-02';
 
   var CFG = window.EMS_CONFIG || {};
   var $ = function (s, r) { return (r || document).querySelector(s); };
@@ -1162,7 +1162,7 @@
     return {
       level: level ? 'L' + level : '—',
       title: t ? t.title : '분류 전',
-      code: t && t.code ? ('코드 ' + t.code) : (status === 'pending' ? '분류 보류' : (status === 'manual' ? '수동 확정' : '공식 기준표 대조')),
+      code: t && t.code ? ('코드 ' + t.code) : (status === 'pending' ? '추가 확인 필요' : (status === 'manual' ? '수동 확정' : '공식 기준표 대조')),
       statusClass: status === 'matched' ? 'ok' : status === 'pending' ? 'wait' : status === 'manual' ? 'manual' : 'wait',
       statusText: status === 'matched' ? '추천 완료' : status === 'pending' ? '분류 보류' : status === 'manual' ? '수동 확정' : '대기',
       path: t && t.path && t.path.length ? t.path.join('  ›  ') : '',
@@ -2307,31 +2307,47 @@
 
     // 카드 입력
     var fieldMap = { '#f-age': 'age', '#f-sex': 'sex', '#f-onset': 'onset', '#f-sys': 'sys', '#f-dia': 'dia', '#f-pulse': 'pulse', '#f-rr': 'rr', '#f-spo2': 'spo2', '#f-temp': 'temp', '#f-glucose': 'glucose', '#f-pain': 'pain', '#f-avpu': 'avpu', '#f-gcs': 'gcs', '#f-transport': 'transport' };
+    var manualStarts = {};
+    function commitManual(k) {
+      if (manualStarts[k] === undefined) return;
+      if (String(manualStarts[k]) !== String(S.card[k])) {
+        addHistory(k, manualStarts[k], S.card[k], '대원 직접 입력', 'manual');
+        renderHistory();
+        renderControlCard([]);
+      }
+      delete manualStarts[k];
+    }
     Object.keys(fieldMap).forEach(function (sel) {
       var el = $(sel);
       if (!el) return;
+      var k = fieldMap[sel];
+      el.addEventListener('focus', function () { manualStarts[k] = S.card[k]; });
       el.addEventListener('input', function () {
-        var k = fieldMap[sel];
         if (!validValue(k, el.value)) { if (el.value !== '') toast('값 범위를 확인하세요'); }
-        var before = S.card[k];
-        if (String(before) !== String(el.value)) {
+        if (String(S.card[k]) !== String(el.value)) {
           S.card[k] = el.value;
           S.card.updatedAt = Date.now(); S.cardUpdated = S.card.updatedAt;
-          addHistory(k, before, el.value, '대원 직접 입력', 'manual');
-          refreshTriage(); broadcastCard(); renderControlCard([]); renderHistory(); persist();
+          if (k !== 'transport') refreshTriage();
+          broadcastCard(); renderControlCard([]); persist();
         }
       });
-      el.addEventListener('change', function () {
-        var k = fieldMap[sel];
-        S.card[k] = el.value;
-        S.card.updatedAt = Date.now(); S.cardUpdated = S.card.updatedAt;
-        refreshTriage(); broadcastCard(); renderControlCard([]); persist();
-      });
+      el.addEventListener('change', function () { S.card[k] = el.value; commitManual(k); persist(); });
+      el.addEventListener('blur', function () { commitManual(k); });
     });
+    var memoStart = null;
+    $('#f-memo').addEventListener('focus', function () { memoStart = S.card.memo; });
     $('#f-memo').addEventListener('input', function () {
       S.card.memo = this.value;
       S.card.updatedAt = Date.now(); S.cardUpdated = S.card.updatedAt;
       broadcastCard(); renderControlCard([]); persist();
+    });
+    $('#f-memo').addEventListener('blur', function () {
+      if (memoStart !== null && String(memoStart) !== String(S.card.memo)) {
+        addHistory('memo', memoStart, S.card.memo, '대원 직접 입력', 'manual');
+        renderHistory(); renderControlCard([]);
+      }
+      memoStart = null;
+      persist();
     });
     $('#symptomInput').addEventListener('keydown', function (e) {
       if (e.key !== 'Enter') return;
