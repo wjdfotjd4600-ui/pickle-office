@@ -2588,7 +2588,7 @@
       scheduleSpeechendFlush();
     }
     setTextStage(stt.stage, null);
-    sendStage();
+    sendStage(/end/.test(kind));   /* 종료 이벤트는 관제에 반드시 반영(감지 중으로 남지 않게) */
   }
 
   function scheduleSpeechendFlush() {
