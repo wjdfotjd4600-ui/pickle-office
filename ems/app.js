@@ -7,7 +7,7 @@
    ===================================================================== */
 (function () {
   'use strict';
-  window.__emsBuild = 'v2.7-2026-12-02';
+  window.__emsBuild = 'v2.8-2026-12-02';
 
   var CFG = window.EMS_CONFIG || {};
   var $ = function (s, r) { return (r || document).querySelector(s); };
@@ -1251,7 +1251,7 @@
 
   function autoContent() {
     var c = S.card, parts = [];
-    if (c.onset) parts.push(c.onset + '부터');
+    if (c.onset) parts.push(/부터$/.test(c.onset) ? c.onset : c.onset + '부터');
     if (groupEnabled('share', 'complaint')) {
       var syms = (c.symptoms || []).map(function (x) { return x.name + (x.status === 'absent' ? ' 없음' : ''); });
       if (syms.length) parts.push('주증상 ' + syms.join(', '));
