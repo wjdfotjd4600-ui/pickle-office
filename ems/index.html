@@ -17,7 +17,7 @@
 <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png">
 <link rel="icon" type="image/png" sizes="64x64" href="./icons/favicon-64.png">
 
-<link rel="stylesheet" href="styles.css?v=11">
+<link rel="stylesheet" href="styles.css?v=12">
 </head>
 <body class="mode-tablet">
 
@@ -88,6 +88,11 @@
 
           <div class="session-note" id="sessionNote">‘문진 시작’을 누르면 녹음과 한국어 음성인식이 동시에 시작됩니다. 30초 제한 없이 ‘문진 종료’까지 이어집니다.</div>
 
+          <div class="next-q" id="nextQBox">
+            <span class="next-q-label" id="nextQLabel">다음 질문</span>
+            <b id="nextQText">문진을 시작하면 지금 필요한 질문을 한 가지씩 보여 줍니다.</b>
+          </div>
+
           <div class="meter compact">
             <div class="meter-bars" id="meterBars" aria-hidden="true"></div>
             <div class="meter-meta">
@@ -127,7 +132,7 @@
           <details class="demo-details">
             <summary>빠른 시연 문진 (검증용)</summary>
             <div class="demo">
-              <div class="demo-title">v2 시나리오 — 흉통 없음 · 숨가쁨 · 63세→64세 정정</div>
+              <div class="demo-title">v2 시나리오 — 흉통 없음 · 숨가쁨 · 10분 전 · 63세→64세 정정</div>
               <div class="demo-btns" id="demoBtns"></div>
               <div class="row">
                 <button class="btn btn-ghost" id="demoAuto" type="button">▶ 전체 자동 진행</button>
@@ -274,7 +279,7 @@
     <div class="pairbar panel">
       <div class="pairbar-text">
         <strong>수신 대기 · 방 <b id="ctrlRoom">1190</b></strong>
-        <span>태블릿에서 같은 방 코드로 보내면 환자카드·최초보고·Pre-KTAS가 실시간 반영됩니다.</span>
+        <span>태블릿에서 같은 방 코드로 보내면 환자카드·사내 보고(메신저·0보)·Pre-KTAS가 실시간 반영됩니다.</span>
       </div>
       <div class="pairbar-actions">
         <button class="btn" id="copyTablet2" type="button">태블릿 링크 복사</button>
@@ -364,21 +369,87 @@
       <div class="stack">
         <section class="panel report-panel">
           <div class="panel-head">
-            <h2>최초보고 초안 <small>카드 갱신과 함께 자동 작성</small></h2>
+            <h2>사내 보고 <small>접수 1회 입력 → 메신저 3줄 · 문자 0보 13항목</small></h2>
             <span class="report-badge hidden" id="reportDiffBadge">지난 보고 이후 0건</span>
           </div>
 
-          <div class="report-toolbar">
-            <label class="switch"><input type="checkbox" id="reportAuto" checked> 자동 갱신</label>
-            <button class="btn btn-sm btn-primary" id="reportCopyStore" type="button">최초보고 복사</button>
-            <button class="btn btn-sm" id="reportCopyShare" type="button">단체방 공유 복사</button>
-            <button class="btn btn-ghost btn-sm" id="reportReset" type="button">초안 되돌리기</button>
+          <div class="intake-grid">
+            <label>사업장
+              <select id="in-site">
+                <option value="">선택</option>
+                <option>기흥</option><option>화성</option><option>평택</option><option>천안</option><option>온양</option>
+              </select>
+            </label>
+            <label>위치 <input id="in-location" type="text" placeholder="예: 00동 0층"></label>
+            <label>상세위치 <input id="in-detail" type="text" placeholder="예: 3층 회의실 앞"></label>
+            <label>신고 접수 일시
+              <span class="received-row">
+                <input id="in-receivedAt" type="datetime-local">
+                <button class="btn btn-tiny" id="in-now" type="button">지금 고정</button>
+              </span>
+            </label>
+            <label>제목 <input id="in-title" type="text" placeholder="구급출동"></label>
+            <label>냄새유형
+              <input id="in-smell" type="text" list="smellList" placeholder="무">
+              <datalist id="smellList"><option>무</option><option>가스</option><option>유기용제</option><option>화학물질</option><option>연소</option><option>기타</option></datalist>
+            </label>
+            <label>구분 <input id="in-type" type="text" value="인적" readonly></label>
+            <label>등급
+              <select id="in-grade">
+                <option value="">미정</option>
+                <option value="A">A등급</option>
+                <option value="B">B등급</option>
+              </select>
+              <small class="hint grade-hint">A/B 기준은 사내 지침 참고 · 앱이 자동 입력하지 않음</small>
+            </label>
+            <label>구역
+              <select id="in-area"><option>사내</option><option>사외</option></select>
+            </label>
+            <label class="wide content-field">내용
+              <span class="content-row">
+                <textarea id="in-content" rows="2" placeholder="접수 내용 또는 환자상태 요약"></textarea>
+                <button class="btn btn-tiny" id="in-contentReset" type="button">카드에서 채우기</button>
+              </span>
+            </label>
+            <div class="wide person-grid">
+              <span class="person-title">인적사항</span>
+              <label>소속 <input id="in-org" type="text"></label>
+              <label>이름 <input id="in-name" type="text"></label>
+              <label>접액부위 <input id="in-contact" type="text"></label>
+              <label>보호구 <input id="in-ppe" type="text"></label>
+              <label>병원 <input id="in-hospital" type="text"></label>
+            </div>
+            <label class="wide">기타 <textarea id="in-etc" rows="2" placeholder="특이사항·전달사항"></textarea></label>
+            <label class="check wide external-check"><input type="checkbox" id="in-external"> <b>대외신고 필요</b> <span class="hint">체크하면 등급이 미정이어도 0보 초안을 작성·복사할 수 있습니다.</span></label>
           </div>
 
-          <textarea id="reportText" class="report-text" rows="15" spellcheck="false" aria-label="최초보고 초안"></textarea>
+          <div class="report-tabs">
+            <button class="rtab active" type="button" data-rtab="zero">문자 0보 (13항목)</button>
+            <button class="rtab" type="button" data-rtab="msg">사내메신저 (3줄)</button>
+          </div>
+
+          <div id="pane-zero">
+            <div class="report-toolbar">
+              <label class="switch"><input type="checkbox" id="zeroAuto" checked> 자동 갱신</label>
+              <button class="btn btn-sm btn-primary" id="zeroCopy" type="button">0보 복사</button>
+              <button class="btn btn-ghost btn-sm" id="zeroReset" type="button">초안 되돌리기</button>
+              <span class="hint" id="zeroHint"></span>
+            </div>
+            <textarea id="zeroText" class="report-text" rows="14" spellcheck="false" aria-label="문자 0보 초안"></textarea>
+          </div>
+
+          <div id="pane-msg" class="hidden">
+            <div class="report-toolbar">
+              <label class="switch"><input type="checkbox" id="msgAuto" checked> 자동 갱신</label>
+              <button class="btn btn-sm btn-primary" id="msgCopy" type="button">메신저 복사</button>
+              <button class="btn btn-ghost btn-sm" id="msgReset" type="button">초안 되돌리기</button>
+              <span class="hint" id="msgHint">문진 전에도 접수 내용만으로 복사할 수 있습니다.</span>
+            </div>
+            <textarea id="msgText" class="report-text msg-text" rows="5" spellcheck="false" aria-label="사내메신저 3줄 초안"></textarea>
+          </div>
 
           <details class="report-groups">
-            <summary>보관 · 공유 항목 분리</summary>
+            <summary>환자카드 보관 · 단체방 공유 항목 분리</summary>
             <div class="group-grid">
               <div class="group-col">
                 <b>환자카드 보관</b>
@@ -391,7 +462,7 @@
                 <label><input type="checkbox" data-group="store" data-key="transport" checked> 이송/특이사항</label>
               </div>
               <div class="group-col">
-                <b>단체방 공유</b>
+                <b>단체방 공유(0보 내용에 반영)</b>
                 <label><input type="checkbox" data-group="share" data-key="incident" checked> 발생/접수</label>
                 <label><input type="checkbox" data-group="share" data-key="patient" checked> 환자 성별·연령</label>
                 <label><input type="checkbox" data-group="share" data-key="complaint" checked> 주증상</label>
@@ -405,7 +476,7 @@
           </details>
 
           <div class="report-diff hidden" id="reportDiffBox">
-            <b>지난 보고 이후 달라진 내용</b>
+            <b>지난 보고 이후 변경된 항목</b>
             <ul id="reportDiffList"></ul>
           </div>
           <div class="hint" id="reportMeta">아직 복사한 보고가 없습니다.</div>
@@ -523,6 +594,6 @@ window.addEventListener('unhandledrejection', function (e) { window.__errs.push(
 </script>
 <script src="vendor/qrcode.js"></script>
 <script src="config.js"></script>
-<script src="app.js?v=11"></script>
+<script src="app.js?v=12"></script>
 </body>
 </html>

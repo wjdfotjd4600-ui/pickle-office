@@ -628,3 +628,64 @@ select#modelSelect{border:1px solid var(--line);border-radius:9px;padding:9px 10
   .report-toolbar .btn{flex:1}
   .ai-badge{max-width:140px;font-size:10.5px}
 }
+
+/* ---- v2.3 사내 보고 양식 ---- */
+.next-q{
+  display:flex;align-items:center;gap:9px;flex-wrap:wrap;
+  background:linear-gradient(135deg,#eaf4ff,#f7fbff);border:1px solid #c9e2fb;border-radius:12px;
+  padding:9px 12px;margin:0 0 10px;font-size:13.5px;color:#0a5c9e;line-height:1.4;
+}
+.next-q .next-q-label{font-size:10.5px;font-weight:900;letter-spacing:.03em;background:#0b7cd8;color:#fff;padding:2px 7px;border-radius:999px;white-space:nowrap}
+.next-q b{font-weight:800;color:#0d3b66}
+.next-q.alert{background:#fff7d6;border-color:#efdfa4;color:#7a5a12}
+.next-q.alert .next-q-label{background:#b7791f;color:#fff}
+.next-q.done{background:var(--green-2);border-color:#bfe8d6;color:var(--green)}
+.next-q.done .next-q-label{background:var(--green);color:#fff}
+
+.intake-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px 8px;margin-bottom:10px}
+.intake-grid>label{display:flex;flex-direction:column;gap:3px;font-size:10.5px;font-weight:800;color:var(--ink-2);min-width:0}
+.intake-grid>label.wide{grid-column:1/-1}
+.intake-grid input,.intake-grid select,.intake-grid textarea{
+  border:1px solid var(--line);border-radius:8px;padding:6px 8px;font-size:12px;background:#fbfdff;width:100%;min-width:0;font-weight:600;color:var(--ink);
+}
+.intake-grid input:focus,.intake-grid select:focus,.intake-grid textarea:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 2px rgba(11,124,216,.12);background:#fff}
+.intake-grid input[readonly]{background:#f1f4f8;color:var(--ink-3)}
+.intake-grid textarea{resize:vertical;line-height:1.4}
+.received-row{display:flex;gap:5px;align-items:center}
+.received-row input{flex:1}
+.content-row{display:flex;gap:6px;align-items:flex-start}
+.content-row textarea{flex:1}
+.person-grid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px;border:1px solid var(--line-2);border-radius:9px;padding:7px 8px;background:#fafcff}
+.person-title{grid-column:1/-1;font-size:10.5px;font-weight:800;color:var(--ink-2)}
+.person-grid label{display:flex;flex-direction:column;gap:2px;font-size:10px;font-weight:700;color:var(--ink-3);min-width:0}
+.person-grid input{padding:5px 6px;font-size:11.5px}
+.grade-hint{font-weight:600;line-height:1.25}
+.external-check{flex-direction:row !important;align-items:center;gap:6px;background:var(--yellow-2);border:1px solid #efdfa4;border-radius:8px;padding:6px 9px;color:#7a5a12}
+.external-check b{font-size:11.5px}
+.external-check input{width:auto}
+.external-check .hint{color:#95731f;font-size:10px;font-weight:600}
+
+.report-tabs{display:flex;gap:4px;background:var(--line-2);padding:3px;border-radius:10px;margin-bottom:9px}
+.rtab{border:0;background:transparent;color:var(--ink-2);font-weight:800;font-size:12px;padding:6px 11px;border-radius:8px;cursor:pointer;flex:1}
+.rtab.active{background:#fff;color:var(--brand);box-shadow:0 1px 3px rgba(16,33,56,.14)}
+.msg-text{font-size:13px;line-height:1.7}
+
+body.mode-control .next-q{background:#0d2238;border-color:#1e4a71;color:#9bd1ff}
+body.mode-control .next-q b{color:#dbefff}
+body.mode-control .next-q.alert{background:#2a1c0d;border-color:#5e3a12;color:#ffab4d}
+body.mode-control .next-q.done{background:#0d2a22;border-color:#1c5040;color:#5ce0ab}
+body.mode-control .intake-grid>label{color:#8aa2bd}
+body.mode-control .intake-grid input,body.mode-control .intake-grid select,body.mode-control .intake-grid textarea{background:#0c1826;border-color:#1b2c40;color:#e7eef7}
+body.mode-control .intake-grid input[readonly]{background:#16273a;color:#7f96b0}
+body.mode-control .person-grid{background:#0b1623;border-color:#1b2c40}
+body.mode-control .person-grid label{color:#7f96b0}
+body.mode-control .external-check{background:#26220c;border-color:#54491a;color:#ffd76a}
+body.mode-control .external-check .hint{color:#c8a94d}
+body.mode-control .report-tabs{background:#16273a}
+body.mode-control .rtab{color:#8aa2bd}
+body.mode-control .rtab.active{background:#0c1826;color:#7cc2ff}
+
+@media (max-width:720px){
+  .intake-grid{grid-template-columns:1fr 1fr}
+  .person-grid{grid-template-columns:1fr 1fr}
+}

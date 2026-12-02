@@ -7,7 +7,7 @@
    ===================================================================== */
 (function () {
   'use strict';
-  window.__emsBuild = 'v2.3-2026-12-02';
+  window.__emsBuild = 'v2.4-2026-12-02';
 
   var CFG = window.EMS_CONFIG || {};
   var $ = function (s, r) { return (r || document).querySelector(s); };
@@ -50,6 +50,11 @@
     reportDirty: false,
     reportSnap: null,
     reportGroups: { store: {}, share: {} },
+    intake: {
+      site: '', location: '', detail: '', receivedAt: Date.now(), title: '구급출동', content: '', contentDirty: false,
+      smell: '무', type: '인적', grade: '', area: '사내', org: '', name: '', contact: '', ppe: '', hospital: '', etc: '', external: false
+    },
+    reports: { zero: { dirty: false, auto: true }, msg: { dirty: false, auto: true } },
     whisper: null
   };
 
@@ -1075,6 +1080,7 @@
       }
     }
     $('#cardUpdated').textContent = (S.cardUpdated) ? '마지막 수정 ' + fmtTime(S.cardUpdated) : '마지막 수정 —';
+    renderNextQuestion();
   }
 
   function renderRecheck() {
@@ -1092,6 +1098,7 @@
     }).join('');
     if (list) list.innerHTML = html;
     if (clist) clist.innerHTML = html;
+    renderNextQuestion();
   }
 
   function historyHtml() {
@@ -1198,10 +1205,10 @@
     });
     var ml = $('#manualLevel'); if (ml) ml.value = S.manualLevel || '';
     var cml = $('#ctrlManualLevel'); if (cml) cml.value = S.manualLevel || '';
-    renderReport();
+    renderReports();
   }
 
-  /* ============================================================ 최초보고 */
+  /* ============================================================ 사내 보고 */
   function triageLine() {
     var t = S.manualLevel
       ? { status: 'manual', level: S.manualLevel, title: levelTitle(S.manualLevel), code: '', path: [] }
@@ -1217,45 +1224,186 @@
     return g[key] !== false;
   }
 
-  function buildReport(which) {
-    var c = S.card;
-    var L = [];
-    L.push('【구급 최초보고】');
-    if (groupEnabled(which, 'incident')) L.push('1. 발생/접수: ' + (c.onset || '미확인') + ' / 접수 ' + fmtTime(S.cardUpdated || Date.now()));
-    if (groupEnabled(which, 'patient')) L.push('2. 환자: ' + (c.sex || '미상') + ' / ' + (c.age ? c.age + '세' : '연령 미확인'));
-    if (groupEnabled(which, 'complaint')) {
-      var syms = (c.symptoms || []).map(function (s) { return s.name + (s.status === 'absent' ? ' 없음' : ''); });
-      L.push('3. 주증상: ' + (syms.length ? syms.join(', ') : '미확인'));
-    }
-    if (groupEnabled(which, 'vitals')) {
-      var v = [];
-      if (c.sys || c.dia) v.push('혈압 ' + (c.sys || '—') + '/' + (c.dia || '—') + ' mmHg');
-      if (c.pulse) v.push('맥박 ' + c.pulse + ' bpm');
-      if (c.rr) v.push('호흡 ' + c.rr + '회/분');
-      if (c.spo2) v.push('SpO₂ ' + c.spo2 + '%');
-      if (c.temp) v.push('체온 ' + c.temp + '℃');
-      if (c.glucose) v.push('혈당 ' + c.glucose + ' mg/dL');
-      if (c.pain !== '') v.push('통증 ' + c.pain + '/10');
-      L.push('4. 활력징후: ' + (v.length ? v.join(' · ') : '미확인'));
-    }
-    if (groupEnabled(which, 'consciousness')) L.push('5. 의식: ' + (c.avpu ? c.avpu + (c.gcs ? ' · GCS ' + c.gcs : '') : (c.gcs ? 'GCS ' + c.gcs : '미확인')));
-    if (groupEnabled(which, 'triage')) L.push('6. Pre-KTAS: ' + triageLine());
-    if (groupEnabled(which, 'transport')) {
-      L.push('7. 이송 예정: ' + (c.transport || '미정'));
-      if (which === 'store') L.push('8. 특이사항: ' + (c.memo || '—'));
-    }
-    if (groupEnabled(which, 'memo') && which === 'share') L.push('8. 특이사항: ' + (c.memo || '—'));
-    if (which === 'share') L.push('※ 공식 Pre-KTAS 대조 추천이며 최종 분류는 대원이 확정합니다.');
-    return L.join('\n');
+  function fmtDateKor(ts) {
+    var d = new Date(ts || Date.now());
+    return d.getFullYear() + '년 ' + pad(d.getMonth() + 1) + '월 ' + pad(d.getDate()) + '일';
+  }
+  function fmtTimeHM(ts) {
+    var d = new Date(ts || Date.now());
+    return pad(d.getHours()) + ':' + pad(d.getMinutes());
+  }
+  function localDateTimeValue(ts) {
+    var d = new Date(ts || Date.now());
+    return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) + 'T' + pad(d.getHours()) + ':' + pad(d.getMinutes());
   }
 
-  function renderReport() {
-    var ta = $('#reportText');
-    if (!ta) return;
-    if (!S.reportDirty) {
-      var txt = buildReport('store');
-      if (ta.value !== txt) ta.value = txt;
+  function vitalsSummary() {
+    var c = S.card, v = [];
+    if (c.sys || c.dia) v.push('혈압 ' + (c.sys || '—') + '/' + (c.dia || '—'));
+    if (c.pulse) v.push('맥박 ' + c.pulse);
+    if (c.rr) v.push('호흡 ' + c.rr + '회');
+    if (c.spo2) v.push('SpO₂ ' + c.spo2 + '%');
+    if (c.temp) v.push('체온 ' + c.temp + '℃');
+    if (c.glucose) v.push('혈당 ' + c.glucose);
+    if (c.pain !== '') v.push('통증 ' + c.pain + '/10');
+    return v;
+  }
+
+  function autoContent() {
+    var c = S.card, parts = [];
+    if (groupEnabled('share', 'complaint')) {
+      var syms = (c.symptoms || []).map(function (x) { return x.name + (x.status === 'absent' ? ' 없음' : ''); });
+      if (syms.length) parts.push('주증상 ' + syms.join(', '));
     }
+    if (groupEnabled('share', 'vitals')) {
+      var v = vitalsSummary();
+      if (v.length) parts.push(v.join(' · '));
+    }
+    if (groupEnabled('share', 'consciousness')) {
+      if (c.avpu || c.gcs) parts.push('의식 ' + (c.avpu || '') + (c.gcs ? (c.avpu ? '·' : '') + 'GCS ' + c.gcs : ''));
+    }
+    if (groupEnabled('share', 'triage') && S.triage && S.triage.level) parts.push('Pre-KTAS ' + triageLine());
+    if (groupEnabled('share', 'transport') && c.transport) parts.push('이송 ' + c.transport);
+    if (groupEnabled('share', 'memo') && c.memo) parts.push('특이사항 ' + c.memo);
+    return parts.length ? parts.join(' · ') : '접수 내용 확인 중';
+  }
+
+  function personLine() {
+    var i = S.intake, p = [];
+    if (groupEnabled('share', 'patient')) {
+      if (i.org) p.push('소속 ' + i.org);
+      if (i.name) p.push('이름 ' + i.name);
+    }
+    if (i.contact) p.push('접액부위 ' + i.contact);
+    if (i.ppe) p.push('보호구 ' + i.ppe);
+    if (i.hospital) p.push('병원 ' + i.hospital);
+    return p.length ? p.join(' / ') : '—';
+  }
+
+  function gradeText() {
+    if (S.intake.grade) return S.intake.grade + '등급';
+    return S.intake.external ? '미정 (대외신고 필요)' : '미정';
+  }
+
+  function buildMsg() {
+    var i = S.intake;
+    var site = i.site || '사업장';
+    var place = ((i.location || '') + ' ' + (i.detail || '')).trim() || '미확인';
+    return '<<' + site + ' 구급출동>>\n' +
+      '- 일시 : ' + fmtDateKor(i.receivedAt) + ' ' + fmtTimeHM(i.receivedAt) + '\n' +
+      '- 장소 : ' + place + '\n' +
+      '- 내용 : ' + (i.content || autoContent());
+  }
+
+  function buildZero() {
+    var i = S.intake;
+    return [
+      '1. 사업장: ' + (i.site || '미정'),
+      '2. 위치: ' + (i.location || '미정'),
+      '3. 상세위치: ' + (i.detail || '미정'),
+      '4. 제목: ' + (i.title || '구급출동'),
+      '5. 일시: ' + fmtDateKor(i.receivedAt),
+      '6. 시간: ' + fmtTimeHM(i.receivedAt),
+      '7. 구분: 인적',
+      '8. 등급: ' + gradeText(),
+      '9. 구역: ' + (i.area || '사내'),
+      '10. 내용: ' + (i.content || autoContent()),
+      '11. 냄새유형: ' + (i.smell || '무'),
+      '12. 인적사항: ' + personLine(),
+      '13. 기타: ' + (i.etc || '—')
+    ].join('\n');
+  }
+
+  function buildCardSummary(which) {
+    var c = S.card;
+    var L = [];
+    L.push('【구급 환자카드 요약】');
+    if (groupEnabled(which, 'incident')) L.push('발생/접수: ' + (c.onset || '미확인') + ' / 접수 ' + fmtDateTimeKor(S.intake.receivedAt || Date.now()));
+    if (groupEnabled(which, 'patient')) L.push('환자: ' + (c.sex || '미상') + ' / ' + (c.age ? c.age + '세' : '연령 미확인'));
+    if (groupEnabled(which, 'complaint')) {
+      var syms = (c.symptoms || []).map(function (x) { return x.name + (x.status === 'absent' ? ' 없음' : ''); });
+      L.push('주증상: ' + (syms.length ? syms.join(', ') : '미확인'));
+    }
+    if (groupEnabled(which, 'vitals')) {
+      var v = vitalsSummary();
+      L.push('활력징후: ' + (v.length ? v.join(' · ') : '미확인'));
+    }
+    if (groupEnabled(which, 'consciousness')) L.push('의식: ' + (c.avpu ? c.avpu + (c.gcs ? ' · GCS ' + c.gcs : '') : (c.gcs ? 'GCS ' + c.gcs : '미확인')));
+    if (groupEnabled(which, 'triage')) L.push('Pre-KTAS: ' + triageLine());
+    if (groupEnabled(which, 'transport')) {
+      L.push('이송 예정: ' + (c.transport || '미정'));
+      L.push('특이사항: ' + (c.memo || '—'));
+    }
+    return L.join('\n');
+  }
+  function fmtDateTimeKor(ts) {
+    return localDateTimeValue(ts).replace('T', ' ').replace(/-/g, '.').replace(/:/g, ':');
+  }
+
+  function snapshotReport() {
+    var c = S.card;
+    return {
+      age: c.age, sex: c.sex, onset: c.onset,
+      symptoms: (c.symptoms || []).map(function (x) { return x.name + (x.status === 'absent' ? ' 없음' : ''); }).join(', '),
+      sys: c.sys, dia: c.dia, pulse: c.pulse, rr: c.rr, spo2: c.spo2, temp: c.temp, pain: c.pain,
+      avpu: c.avpu, gcs: c.gcs, transport: c.transport, memo: c.memo,
+      triage: triageLine(),
+      grade: S.intake.grade, area: S.intake.area,
+      site: S.intake.site, location: S.intake.location, detail: S.intake.detail
+    };
+  }
+
+  var DIFF_LABEL = { age: '연령', sex: '성별', onset: '발생시각', symptoms: '주증상', sys: '수축기', dia: '이완기', pulse: '맥박', rr: '호흡수', spo2: 'SpO₂', temp: '체온', pain: '통증', avpu: '의식', gcs: 'GCS', transport: '이송', memo: '특이사항', triage: 'Pre-KTAS', grade: '0보 등급', area: '구역', site: '사업장', location: '위치', detail: '상세위치' };
+
+  function reportDiffs() {
+    if (!S.reportSnap) return [];
+    var cur = snapshotReport(), old = S.reportSnap.snapshot, out = [];
+    Object.keys(DIFF_LABEL).forEach(function (k) {
+      var a = old[k] == null ? '' : String(old[k]);
+      var b = cur[k] == null ? '' : String(cur[k]);
+      if (a !== b) out.push(DIFF_LABEL[k] + ' ' + (a || '—') + ' → ' + (b || '—'));
+    });
+    return out;
+  }
+
+  function renderReports() {
+    if (S.mode !== 'control') return;
+    var i = S.intake;
+    var setVal = function (sel, v) { var el = $(sel); if (el && document.activeElement !== el) el.value = v == null ? '' : v; };
+    setVal('#in-site', i.site); setVal('#in-location', i.location); setVal('#in-detail', i.detail);
+    setVal('#in-receivedAt', localDateTimeValue(i.receivedAt)); setVal('#in-title', i.title);
+    setVal('#in-smell', i.smell); setVal('#in-type', '인적'); setVal('#in-grade', i.grade); setVal('#in-area', i.area);
+    setVal('#in-org', i.org); setVal('#in-name', i.name); setVal('#in-contact', i.contact);
+    setVal('#in-ppe', i.ppe); setVal('#in-hospital', i.hospital); setVal('#in-etc', i.etc);
+    var ext = $('#in-external'); if (ext) ext.checked = !!i.external;
+    if (!i.contentDirty) {
+      i.content = autoContent();
+      setVal('#in-content', i.content);
+    }
+
+    var z = S.reports.zero, m = S.reports.msg;
+    var zt = $('#zeroText');
+    if (zt && document.activeElement !== zt) {
+      if (z.dirty && z.text) zt.value = z.text;
+      else if (z.auto !== false && !z.dirty) zt.value = buildZero();
+    }
+    var mt = $('#msgText');
+    if (mt && document.activeElement !== mt) {
+      if (m.dirty && m.text) mt.value = m.text;
+      else if (m.auto !== false && !m.dirty) mt.value = buildMsg();
+    }
+    var za = $('#zeroAuto'); if (za) za.checked = z.auto !== false;
+    var ma = $('#msgAuto'); if (ma) ma.checked = m.auto !== false;
+    var zh = $('#zeroHint');
+    if (zh) {
+      if (!i.grade && !i.external) zh.textContent = '등급을 선택하거나 ‘대외신고 필요’를 체크해야 복사할 수 있습니다.';
+      else if (!i.grade && i.external) zh.textContent = '대외신고 필요 · 등급 미정 초안입니다.';
+      else if (z.dirty) zh.textContent = '관제원 수정본 — 자동 갱신을 보류합니다.';
+      else zh.textContent = '';
+    }
+    var zc = $('#zeroCopy');
+    if (zc) zc.disabled = !i.grade && !i.external;
+
     var badge = $('#reportDiffBadge');
     var diffs = reportDiffs();
     if (badge) {
@@ -1267,39 +1415,79 @@
     if (box) box.classList.toggle('hidden', !S.reportSnap || !diffs.length);
     if (list) list.innerHTML = diffs.map(function (d) { return '<li>' + esc(d) + '</li>'; }).join('');
     var meta = $('#reportMeta');
-    if (meta) meta.textContent = S.reportSnap ? ('마지막 보고 복사 ' + fmtTime(S.reportSnap.at)) : '아직 복사한 보고가 없습니다.';
+    if (meta) meta.textContent = S.reportSnap ? ('마지막 보고 복사 ' + fmtTime(S.reportSnap.at) + (S.reportSnap.kind === 'msg' ? ' · 사내메신저' : ' · 문자 0보')) : '아직 복사한 보고가 없습니다.';
   }
 
-  function snapshotCard() {
-    var c = S.card;
-    return {
-      age: c.age, sex: c.sex, chief: c.chief, onset: c.onset,
-      symptoms: (c.symptoms || []).map(function (s) { return s.name + (s.status === 'absent' ? ' 없음' : ''); }).join(', '),
-      sys: c.sys, dia: c.dia, pulse: c.pulse, rr: c.rr, spo2: c.spo2, temp: c.temp, pain: c.pain,
-      avpu: c.avpu, gcs: c.gcs, transport: c.transport, memo: c.memo,
-      triage: triageLine()
-    };
-  }
-
-  var DIFF_LABEL = { age: '연령', sex: '성별', chief: '주증상', onset: '발생시각', symptoms: '주증상', sys: '수축기', dia: '이완기', pulse: '맥박', rr: '호흡수', spo2: 'SpO₂', temp: '체온', pain: '통증', avpu: '의식', gcs: 'GCS', transport: '이송', memo: '특이사항', triage: 'Pre-KTAS' };
-
-  function reportDiffs() {
-    if (!S.reportSnap) return [];
-    var cur = snapshotCard(), old = S.reportSnap.snapshot, out = [];
-    Object.keys(DIFF_LABEL).forEach(function (k) {
-      var a = old[k] == null ? '' : String(old[k]);
-      var b = cur[k] == null ? '' : String(cur[k]);
-      if (a !== b) out.push(DIFF_LABEL[k] + ' ' + (a || '—') + ' → ' + (b || '—'));
-    });
-    return out;
-  }
-
-  function copyReport(which) {
-    var txt = which === 'share' ? buildReport('share') : ($('#reportText') ? $('#reportText').value : buildReport('store'));
+  function copyReport(kind) {
+    if (kind === 'zero' && !S.intake.grade && !S.intake.external) { toast('등급을 선택하거나 대외신고 필요를 체크하세요'); return; }
+    var ta = kind === 'zero' ? $('#zeroText') : $('#msgText');
+    var dirty = kind === 'zero' ? S.reports.zero.dirty : S.reports.msg.dirty;
+    var txt = (ta && dirty) ? ta.value : (kind === 'zero' ? buildZero() : buildMsg());
     if (!txt.trim()) { toast('보고 내용이 없습니다'); return; }
-    copyText(txt, which === 'share' ? '단체방 공유 문안을 복사했습니다' : '최초보고를 복사했습니다');
-    S.reportSnap = { at: Date.now(), snapshot: snapshotCard(), which: which };
-    renderReport();
+    copyText(txt, kind === 'zero' ? '문자 0보를 복사했습니다' : '사내메신저 문안을 복사했습니다');
+    S.reportSnap = { at: Date.now(), kind: kind, snapshot: snapshotReport() };
+    renderReports();
+    persistReport();
+  }
+
+  /* ---------- 다음 질문 1건 ---------- */
+  function computeNextQuestion() {
+    if (S.recheck.length) return { label: '직접 재확인', text: S.recheck[0].reason, alert: true };
+    var c = S.card;
+    if (num(c.age) === null) return { label: '다음 질문', text: '환자 나이가 어떻게 되세요?' };
+    if (!c.sex) return { label: '다음 질문', text: '환자 성별을 확인해 주세요.' };
+    if (!presentSyms(c).length) return { label: '다음 질문', text: '어디가 가장 불편하세요?' };
+    if (!c.onset) return { label: '다음 질문', text: '증상은 언제부터 시작됐나요?' };
+    var resp = hasSym(c, /숨가쁨|호흡곤란/) || /숨|호흡/.test(c.chief || '');
+    if (resp && num(c.spo2) === null) return { label: '다음 질문', text: '산소포화도를 측정해 주세요.' };
+    if (num(c.sys) === null) return { label: '다음 질문', text: '혈압을 측정해 주세요.' };
+    if (num(c.pulse) === null) return { label: '다음 질문', text: '맥박을 확인해 주세요.' };
+    if (!c.avpu && num(c.gcs) === null) return { label: '다음 질문', text: '환자 의식은 명료한가요?' };
+    if (hasSym(c, /흉통|복통|두통|통증/) && c.pain === '') return { label: '다음 질문', text: '통증 정도를 0–10으로 말씀해 주세요.' };
+    if (!c.transport) return { label: '다음 질문', text: '이송 병원과 출발 시간을 확인해 주세요.' };
+    return { label: '확인 완료', text: '필수 정보가 모두 확인되었습니다.', done: true };
+  }
+
+  function renderNextQuestion() {
+    var box = $('#nextQBox');
+    if (!box) return;
+    var q = computeNextQuestion();
+    var lab = $('#nextQLabel'), txt = $('#nextQText');
+    if (lab) lab.textContent = q.label;
+    if (txt) txt.textContent = q.text;
+    box.className = 'next-q' + (q.alert ? ' alert' : q.done ? ' done' : '');
+  }
+
+  function persistReport() {
+    if (S.mode !== 'control') return;
+    try {
+      localStorage.setItem('ems-report-v2:' + S.room, JSON.stringify({
+        intake: S.intake, reports: {
+          zero: { dirty: S.reports.zero.dirty, auto: S.reports.zero.auto, text: S.reports.zero.text || '' },
+          msg: { dirty: S.reports.msg.dirty, auto: S.reports.msg.auto, text: S.reports.msg.text || '' }
+        },
+        snap: S.reportSnap
+      }));
+    } catch (e) { /* ignore */ }
+  }
+
+  function loadReport() {
+    if (S.mode !== 'control') return;
+    try {
+      var d = JSON.parse(localStorage.getItem('ems-report-v2:' + S.room) || 'null');
+      if (!d) return;
+      if (d.intake) Object.assign(S.intake, d.intake);
+      if (d.reports) {
+        ['zero', 'msg'].forEach(function (k) {
+          if (d.reports[k]) {
+            S.reports[k].dirty = !!d.reports[k].dirty;
+            S.reports[k].auto = d.reports[k].auto !== false;
+            S.reports[k].text = d.reports[k].text || '';
+          }
+        });
+      }
+      if (d.snap) S.reportSnap = d.snap;
+    } catch (e) { /* ignore */ }
   }
 
   /* ============================================================ 로그 */
@@ -2061,6 +2249,7 @@
     { text: '예순세 살이고 숨이 가빠요', speaker: '환자' },
     { text: '가슴이 아프세요?', speaker: '대원' },
     { text: '아니요, 가슴은 안 아픈데 숨이 가빠요', speaker: '환자' },
+    { text: '10분 전부터 시작됐어요', speaker: '환자' },
     { text: '63세시고, 숨이 가쁘셔서 신고하신 거죠?', speaker: '대원' },
     { text: '네', speaker: '환자' },
     { text: '혈압 150에 95, 산소포화도 93% 확인', speaker: '대원' },
@@ -2116,6 +2305,7 @@
     S.card = emptyCard(); S.cardUpdated = 0;
     renderAllLogs();
     loadPersist();
+    loadReport();
     renderTabletCard([]);
     renderControlCard([]);
     refreshTriage();
@@ -2191,7 +2381,7 @@
       renderAllLogs();
     }
     refreshTriage();
-    renderReport();
+    renderReports();
   }
 
   function bindUi() {
@@ -2402,26 +2592,85 @@
     });
     $('#ctrlClear').addEventListener('click', function () { clearLogs(false); });
     $('#ctrlCardCopy').addEventListener('click', function () {
-      copyText(buildReport('store'), '환자카드를 복사했습니다');
+      copyText(buildCardSummary('store'), '환자카드를 복사했습니다');
     });
     $('#ctrlFull').addEventListener('click', function () {
       if (document.fullscreenElement) document.exitFullscreen();
       else if (document.documentElement.requestFullscreen) document.documentElement.requestFullscreen().catch(function () {});
     });
 
-    // 보고서
-    $('#reportCopyStore').addEventListener('click', function () { copyReport('store'); });
-    $('#reportCopyShare').addEventListener('click', function () { copyReport('share'); });
-    $('#reportReset').addEventListener('click', function () {
-      S.reportDirty = false;
-      renderReport();
-      toast('카드 기준 초안으로 되돌렸습니다');
+    // ---- 사내 보고: 접수 입력 ----
+    function intakeChanged() { renderReports(); persistReport(); }
+    var intakeMap = { '#in-site': 'site', '#in-location': 'location', '#in-detail': 'detail', '#in-title': 'title', '#in-smell': 'smell', '#in-grade': 'grade', '#in-area': 'area', '#in-org': 'org', '#in-name': 'name', '#in-contact': 'contact', '#in-ppe': 'ppe', '#in-hospital': 'hospital', '#in-etc': 'etc' };
+    Object.keys(intakeMap).forEach(function (sel) {
+      var el = $(sel);
+      if (!el) return;
+      el.addEventListener('input', function () { S.intake[intakeMap[sel]] = el.value; intakeChanged(); });
+      el.addEventListener('change', function () { S.intake[intakeMap[sel]] = el.value; intakeChanged(); });
     });
-    $('#reportText').addEventListener('input', function () {
-      S.reportDirty = true;
-      var meta = $('#reportMeta');
-      if (meta) meta.textContent = '관제원 수정본 — 자동 갱신이 멈췄습니다. ‘초안 되돌리기’로 카드 내용을 다시 반영할 수 있습니다.';
+    $('#in-receivedAt').addEventListener('change', function () {
+      var d = new Date(this.value);
+      if (!isNaN(d.getTime())) { S.intake.receivedAt = d.getTime(); intakeChanged(); }
     });
+    $('#in-now').addEventListener('click', function () {
+      S.intake.receivedAt = Date.now();
+      intakeChanged();
+      toast('접수 시각을 지금으로 고정했습니다');
+    });
+    $('#in-content').addEventListener('input', function () {
+      S.intake.content = this.value;
+      S.intake.contentDirty = true;
+      intakeChanged();
+    });
+    $('#in-contentReset').addEventListener('click', function () {
+      S.intake.contentDirty = false;
+      S.intake.content = autoContent();
+      intakeChanged();
+      toast('카드 내용으로 다시 채웠습니다');
+    });
+    $('#in-external').addEventListener('change', function () {
+      S.intake.external = this.checked;
+      intakeChanged();
+    });
+
+    // ---- 보고서 탭 ----
+    $$('.rtab').forEach(function (b) {
+      b.addEventListener('click', function () {
+        $$('.rtab').forEach(function (x) { x.classList.toggle('active', x === b); });
+        var tab = b.getAttribute('data-rtab');
+        $('#pane-zero').classList.toggle('hidden', tab !== 'zero');
+        $('#pane-msg').classList.toggle('hidden', tab !== 'msg');
+      });
+    });
+
+    // ---- 문자 0보 ----
+    $('#zeroCopy').addEventListener('click', function () { copyReport('zero'); });
+    $('#zeroReset').addEventListener('click', function () { S.reports.zero.dirty = false; S.reports.zero.text = ''; renderReports(); persistReport(); toast('0보 초안을 카드 기준으로 되돌렸습니다'); });
+    $('#zeroText').addEventListener('input', function () {
+      S.reports.zero.dirty = true;
+      S.reports.zero.text = this.value;
+      renderReports(); persistReport();
+    });
+    $('#zeroAuto').addEventListener('change', function () {
+      S.reports.zero.auto = this.checked;
+      if (this.checked) { S.reports.zero.dirty = false; S.reports.zero.text = ''; }
+      renderReports(); persistReport();
+    });
+
+    // ---- 사내메신저 ----
+    $('#msgCopy').addEventListener('click', function () { copyReport('msg'); });
+    $('#msgReset').addEventListener('click', function () { S.reports.msg.dirty = false; S.reports.msg.text = ''; renderReports(); persistReport(); toast('메신저 초안을 접수 내용 기준으로 되돌렸습니다'); });
+    $('#msgText').addEventListener('input', function () {
+      S.reports.msg.dirty = true;
+      S.reports.msg.text = this.value;
+      renderReports(); persistReport();
+    });
+    $('#msgAuto').addEventListener('change', function () {
+      S.reports.msg.auto = this.checked;
+      if (this.checked) { S.reports.msg.dirty = false; S.reports.msg.text = ''; }
+      renderReports(); persistReport();
+    });
+
     $$('input[data-group]').forEach(function (cb) {
       cb.addEventListener('change', function () {
         var g = cb.getAttribute('data-group');
@@ -2429,7 +2678,8 @@
         if (!S.reportGroups[g]) S.reportGroups[g] = {};
         S.reportGroups[g][k] = cb.checked;
         saveGroups();
-        renderReport();
+        renderReports();
+        persistReport();
       });
     });
 
@@ -2574,12 +2824,13 @@
     renderDemoButtons();
     bindUi();
     loadPersist();
+    loadReport();
     applyMode(S.mode);
     renderTabletCard([]);
     renderControlCard([]);
     renderAllLogs();
     refreshTriage();
-    renderReport();
+    renderReports();
     renderSessionStates();
     updateAiUi();
     setConn('connecting');
