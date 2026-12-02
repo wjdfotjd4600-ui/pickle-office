@@ -7,7 +7,7 @@
    ===================================================================== */
 'use strict';
 
-var VERSION = 'ems-pwa-v14';
+var VERSION = 'ems-pwa-v15';
 var CACHE = 'ems-demo-' + VERSION;
 var OFFLINE_HTML = 'index.html';
 
