@@ -2534,7 +2534,8 @@
     var active = ses.active;
     var sttOnly = ses.micMode === 'stt';
     var label = active ? (STAGE_LABEL[stt.stage] || '대기') : '대기';
-    if (active && ses.sttState === 'error') label = '중단';
+    /* 음성인식이 멈춰도 마지막으로 확정된 문장이 있으면 ‘중단’으로 덮지 않는다 */
+    if (active && ses.sttState === 'error' && stt.stage !== 'final' && stt.stage !== 'interim') label = '중단';
     var ts = $('#vsTextState');
     if (ts) {
       ts.textContent = label;
@@ -3431,11 +3432,13 @@
     return hit / keys.length;
   }
 
+  var testRenderTimer = null;
   function testOnLog(entry) {
     if (!testRun.run || S.mode !== 'tablet') return;
     if (!entry || entry.speaker === '시스템' || !entry.viaStt) return;
     testRun.logs.push({ id: entry.id, text: entry.text, ts: entry.ts, type: entry.type, speaker: entry.speaker });
-    if (Date.now() - testRun.lastRenderAt > 500) { testRun.lastRenderAt = Date.now(); testRender(); }
+    clearTimeout(testRenderTimer);
+    testRenderTimer = setTimeout(function () { testRender(); }, 350);
   }
 
   function testRows() {
@@ -3491,12 +3494,18 @@
     var negRow = rows[1] || null;
     var negHit = negRow && negRow.status !== 'missing';
     var chest = testChestState();
+    var readbackHit = rows[5] && rows[5].status !== 'missing';
+    var negVerdict = negHit && chest === '없음' ? '일치'
+      : negHit && chest === '미확인' ? '부정 수신·카드 미반영'
+        : !negHit && chest === '미확인' ? '미확인 유지(정상)'
+          : !negHit && chest === '없음' && readbackHit ? '복창·긍정으로 확인(단답 누락)'
+            : '확인 필요';
     var recOn = ses.micMode !== 'stt';
     var checks = [
       {
         label: '부정 답변 “아니요”', expected: '흉통 없음으로 기록',
         actual: (negHit ? '수신됨 · 흉통 ' : '미수신 · 흉통 ') + chest,
-        verdict: negHit && chest === '없음' ? '일치' : !negHit && chest === '미확인' ? '미확인 유지(정상)' : negHit && chest === '미확인' ? '부정 수신·카드 미반영' : '확인 필요'
+        verdict: negVerdict
       },
       { label: '나이', expected: '64세(정정 반영)', actual: S.card.age ? S.card.age + '세' : '미확인', verdict: String(S.card.age) === '64' ? '일치' : !S.card.age ? '미확인' : '불일치' },
       { label: '경과', expected: '10분 전', actual: S.card.onset || '미확인', verdict: /10\s*분/.test(S.card.onset || '') ? '일치' : '미확인' },
@@ -3581,7 +3590,7 @@
     if (testRun.report && !testRun.run) {
       var r = testRun.report;
       var checks = r.checks.map(function (c) {
-        var cls = c.verdict === '일치' ? 'ok' : /미확인|확인 필요/.test(c.verdict) ? 'warn' : 'bad';
+        var cls = c.verdict === '일치' ? 'ok' : /미확인|확인 필요|누락/.test(c.verdict) ? 'warn' : 'bad';
         return '<div class="tr-chk ' + cls + '"><span>' + esc(c.label) + '</span><em>' + esc(c.expected) + '</em><b>' + esc(c.actual) + '</b><i>' + esc(c.verdict) + '</i></div>';
       }).join('');
       rep.innerHTML =
