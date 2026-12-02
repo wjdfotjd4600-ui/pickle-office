@@ -17,7 +17,7 @@
 <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png">
 <link rel="icon" type="image/png" sizes="64x64" href="./icons/favicon-64.png">
 
-<link rel="stylesheet" href="styles.css?v=19">
+<link rel="stylesheet" href="styles.css?v=20">
 </head>
 <body class="mode-tablet">
 
@@ -86,7 +86,29 @@
             <div class="st" id="stAi"><span class="k">문맥 분석</span><b>대기</b></div>
           </div>
 
-          <div class="session-note" id="sessionNote">‘문진 시작’을 누르면 녹음과 한국어 음성인식이 동시에 시작됩니다. 30초 제한 없이 ‘문진 종료’까지 이어집니다.</div>
+          <div class="session-note" id="sessionNote">‘문진 시작’을 누르면 녹음과 한국어 음성인식이 시작됩니다. 30초 제한 없이 ‘문진 종료’까지 이어집니다.</div>
+
+          <div class="stt-alert hidden" id="sttAlert" role="alert" aria-live="assertive">
+            <div class="stt-alert-head">
+              <span class="stt-alert-badge">문자 변환 중단</span>
+              <b class="stt-alert-why" id="sttAlertWhy">음성인식이 중단되었습니다</b>
+            </div>
+            <div class="stt-alert-btns">
+              <button type="button" class="btn btn-sm" id="sttRetry">↻ 문자 변환 다시 시작</button>
+              <button type="button" class="btn btn-ghost btn-sm" id="sttOnlyMode">녹음 끄고 문자 변환만</button>
+            </div>
+            <div class="stt-alert-hint">안드로이드 크롬은 마이크를 녹음과 음성인식이 동시에 쓸 수 없습니다. 녹음을 끄면 문자 변환이 바로 다시 시작됩니다.</div>
+          </div>
+
+          <div class="mic-mode" id="micModeRow">
+            <span class="mic-mode-k">마이크 사용</span>
+            <div class="mic-chips" role="group" aria-label="마이크 사용 방식">
+              <button type="button" class="mic-chip" data-mic="stt" aria-pressed="false">문자 변환 우선</button>
+              <button type="button" class="mic-chip" data-mic="both" aria-pressed="false">녹음+문자 동시</button>
+              <button type="button" class="mic-chip" data-mic="rec" aria-pressed="false">녹음만</button>
+            </div>
+            <span class="mic-mode-hint" id="micModeHint"></span>
+          </div>
 
           <div class="next-q" id="nextQBox">
             <span class="next-q-label" id="nextQLabel">다음 질문</span>
@@ -594,6 +616,6 @@ window.addEventListener('unhandledrejection', function (e) { window.__errs.push(
 </script>
 <script src="vendor/qrcode.js"></script>
 <script src="config.js"></script>
-<script src="app.js?v=19"></script>
+<script src="app.js?v=20"></script>
 </body>
 </html>

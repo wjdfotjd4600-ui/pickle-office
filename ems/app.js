@@ -7,7 +7,7 @@
    ===================================================================== */
 (function () {
   'use strict';
-  window.__emsBuild = 'v2.9-2026-12-02';
+  window.__emsBuild = 'v2.10-2026-12-02';
 
   var CFG = window.EMS_CONFIG || {};
   var $ = function (s, r) { return (r || document).querySelector(s); };
@@ -1738,7 +1738,7 @@
   }
 
   function sessionPublic() {
-    return { active: ses.active, seconds: ses.seconds, mic: ses.micState, rec: ses.recState, stt: ses.sttState, sttNote: ses.sttNote };
+    return { active: ses.active, seconds: ses.seconds, mic: ses.micState, rec: ses.recState, stt: ses.sttState, sttNote: ses.sttNote, micMode: ses.micMode };
   }
 
   function sendState() {
@@ -1859,7 +1859,7 @@
   /* ============================================================ 마이크/녹음 */
   var micStream = null, micPromise = null, audioCtx = null, analyser = null, meterRaf = null, peakVal = 0;
   var METER_BARS = 32;
-  var ses = { active: false, startedAt: 0, seconds: 0, timer: null, micState: 'idle', recState: 'idle', sttState: 'idle', sttNote: '', liveBuffer: '' };
+  var ses = { active: false, startedAt: 0, seconds: 0, timer: null, sttTimer: null, micMode: 'both', micState: 'idle', recState: 'idle', sttState: 'idle', sttNote: '', liveBuffer: '' };
 
   function buildMeter() {
     var box = $('#meterBars');
@@ -2033,95 +2033,287 @@
     var st = $('#ctrlStt');
     if (st) {
       var s = (S.remoteSession && S.mode === 'control') ? S.remoteSession : sessionPublic();
-      var map = { on: '변환 중', off: '대기', error: '중단', unsupported: '미지원', idle: '대기' };
+      var map = { on: '변환 중', restart: '재시작 중', off: '대기', error: '중단', unsupported: '미지원', idle: '대기' };
       var head = '';
       if (s && s.active) head = s.rec === 'recording' ? '녹음 중 · ' : s.rec === 'error' ? '문진 중(녹음 실패) · ' : '문진 중 · ';
-      st.textContent = head + (map[s && s.stt] || '대기');
+      st.textContent = head + (map[s && s.stt] || '대기') + (s && s.stt === 'error' && s.sttNote ? ' (' + String(s.sttNote).slice(0, 40) + ')' : '');
+      st.title = (s && s.sttNote) || '';
       st.className = (s && s.stt === 'on') ? 'ok' : (s && (s.stt === 'error' || s.rec === 'error')) ? 'rec-live' : '';
     }
   }
 
-  /* ============================================================ STT */
+  /* ============================================================ STT
+     [2026-12-02 수정] 안드로이드 구급태블릿 실기기 증상: 녹음은 되는데 문진로그가 한 줄도 안 생김.
+     원인 — 안드로이드 크롬은 마이크를 한 번에 한 API만 쓸 수 있다. getUserMedia(MediaRecorder·음량계)가
+     마이크를 잡고 있으면 SpeechRecognition은 소리를 받지 못해 결과를 하나도 내지 않고 조용히 끝난다
+     (예외·오류 표시도 없음 → 화면에는 ‘변환 중’만 남음). 이전 코드는 무음(no-speech)을 오류로 보지 않고
+     재시작만 반복해서, 실패가 화면에 전혀 드러나지 않았다.
+     수정 — ① 마이크 사용 방식을 micMode 로 나눈다: 'stt'(문자 변환 우선, 마이크를 음성인식에만) /
+     'both'(녹음+문자 동시, PC·일부 기기) / 'rec'(녹음만). 안드로이드는 'stt'가 기본.
+     ② 인식기 재시작은 매번 새 인스턴스로, 모든 오류 코드를 사유와 함께 표시.
+     ③ 감시 타이머로 ‘켜져 있는데 결과가 없는’ 상태를 잡아 사유+‘문자 변환 다시 시작’ 버튼을 띄운다.
+     ④ 확정 결과가 오지 않는 기기(안드로이드)를 위해, 멈춘 중간 결과(interim)를 1.5초 뒤 문장으로 확정한다. */
   var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-  var recog = null, sttWant = false, sttRestart = null, lastLiveSent = 0;
+  var MIC_STORE = 'ems-mic-mode-v3';
+  var recog = null, lastLiveSent = 0;
+  var stt = {
+    want: false, running: false, fails: 0, speechSeen: false,
+    startAt: 0, lastResultAt: 0, lastSpeechAt: 0, lastEndAt: 0, lastAttemptAt: 0,
+    restartTimer: null, interim: '', interimAt: 0, recent: []
+  };
+  var STT_ERR_TEXT = {
+    'not-allowed': '음성인식 권한이 차단되었습니다',
+    'service-not-allowed': '음성인식 서비스가 차단되었습니다',
+    'audio-capture': '마이크를 다른 기능이 쓰고 있어 음성인식을 시작하지 못했습니다',
+    'network': '음성인식 서버에 연결하지 못했습니다(사내망·방화벽)',
+    'language-not-supported': '한국어 음성인식을 지원하지 않는 브라우저입니다',
+    'bad-grammar': '음성인식 문법 오류',
+    'aborted': '음성인식이 중단되었습니다'
+  };
+
+  function sttErrText(code) { return STT_ERR_TEXT[code] || ('음성인식 오류(' + (code || '알 수 없음') + ')'); }
 
   function setSttUi(on) {
     ses.sttState = on ? 'on' : (SR ? 'off' : 'unsupported');
     renderSessionStates();
   }
 
-  function startStt() {
-    if (!SR) { ses.sttState = 'unsupported'; renderSessionStates(); return; }
-    if (ses.sttState === 'on') return;
-    try {
-      recog = new SR();
-      recog.lang = 'ko-KR';
-      recog.continuous = true;
-      recog.interimResults = true;
-      recog.maxAlternatives = 1;
-      recog.onstart = function () { ses.sttState = 'on'; ses.sttNote = ''; renderSessionStates(); };
-      recog.onresult = function (e) {
-        var interim = '';
-        for (var i = e.resultIndex; i < e.results.length; i++) {
-          var res = e.results[i];
-          var txt = (res[0] && res[0].transcript ? res[0].transcript : '').trim();
-          if (!txt) continue;
-          if (res.isFinal) {
-            ses.liveBuffer = '';
-            showLive('', '');
-            enqueueUtterance(txt, { ts: Date.now() });
-          } else {
-            interim += txt + ' ';
-          }
-        }
-        if (interim) {
-          ses.liveBuffer = interim.trim();
-          showLive('', ses.liveBuffer);
-          var now = Date.now();
-          if (now - lastLiveSent > 150) { lastLiveSent = now; send('live', { speaker: '환자', text: ses.liveBuffer.slice(0, 120) }); }
-        }
-      };
-      recog.onerror = function (e) {
-        var err = e && e.error;
-        if (err === 'not-allowed' || err === 'service-not-allowed') {
-          sttWant = false; ses.sttState = 'error'; ses.sttNote = '음성인식 권한 차단';
-          renderSessionStates();
-          toast('음성인식 권한이 차단되었습니다 — 녹음은 계속, 문자 변환은 중단');
-        } else if (err === 'network') {
-          sttWant = false;
-          ses.sttState = 'error'; ses.sttNote = '음성인식 서버 연결 실패(사내망)';
-          renderSessionStates();
-        } else if (err === 'no-speech') {
-          /* 무음 — 자동 재시작 */
-        }
-      };
-      recog.onend = function () {
-        if (sttWant) {
-          clearTimeout(sttRestart);
-          sttRestart = setTimeout(function () {
-            try { recog.start(); } catch (e) { ses.sttState = 'error'; ses.sttNote = '재시작 실패'; renderSessionStates(); }
-          }, 250);
-        } else if (ses.sttState !== 'error') {
-          setSttUi(false);
-        }
-      };
-      sttWant = true;
-      recog.start();
-      setSttUi(true);
-    } catch (err) {
-      ses.sttState = 'error'; ses.sttNote = '음성인식 시작 실패';
-      renderSessionStates();
+  function showSttAlert(reason) {
+    var box = $('#sttAlert');
+    if (!box) return;
+    var why = $('#sttAlertWhy');
+    if (why) why.textContent = reason || '음성인식이 중단되었습니다';
+    box.classList.remove('hidden');
+    var only = $('#sttOnlyMode');
+    if (only) only.classList.toggle('hidden', ses.micMode === 'stt');
+  }
+
+  function hideSttAlert() {
+    var box = $('#sttAlert');
+    if (box) box.classList.add('hidden');
+  }
+
+  function sttFail(reason, fatal) {
+    ses.sttState = 'error';
+    ses.sttNote = reason;
+    if (fatal) { stt.want = false; clearTimeout(stt.restartTimer); }
+    renderSessionStates();
+    showSttAlert(reason);
+  }
+
+  /* 확정 문장을 문진로그로 — 같은 문장이 반복 보고되는 기기(안드로이드 누적형 결과)를 걸러 낸다 */
+  function sttCommit(text) {
+    var t = String(text || '').replace(/\s+/g, ' ').trim();
+    if (!t) return;
+    var n = norm(t);
+    if (!n) return;
+    var now = Date.now();
+    for (var i = 0; i < stt.recent.length; i++) {
+      var p = stt.recent[i];
+      if (now - p.at > 15000) continue;
+      if (p.n === n) return;
+      if (now - p.at < 6000 && p.n.length > 3 && n.indexOf(p.n) === 0 && n.length - p.n.length < 8) return;
+    }
+    stt.recent.push({ n: n, at: now });
+    if (stt.recent.length > 12) stt.recent.shift();
+    enqueueUtterance(t, { ts: now, source: 'stt' });
+  }
+
+  function sttCommitInterim() {
+    var t = stt.interim;
+    stt.interim = ''; stt.interimAt = 0;
+    ses.liveBuffer = '';
+    showLive('', '');
+    if (t) sttCommit(t);
+  }
+
+  /* onresult 본체 — 시험 하네스에서도 같은 경로를 호출한다 */
+  function sttHandleResult(e) {
+    if (!e || !e.results) return;
+    var now = Date.now();
+    stt.lastResultAt = now;
+    stt.lastSpeechAt = now;
+    stt.speechSeen = true;
+    var interim = '', finals = [];
+    for (var i = e.resultIndex || 0; i < e.results.length; i++) {
+      var res = e.results[i];
+      if (!res) continue;
+      var txt = (res[0] && res[0].transcript ? res[0].transcript : '').trim();
+      if (!txt) continue;
+      if (res.isFinal) finals.push(txt); else interim += txt + ' ';
+    }
+    if (interim) {
+      stt.interim = interim.trim();
+      stt.interimAt = now;
+      ses.liveBuffer = stt.interim;
+      showLive('', stt.interim);
+      if (now - lastLiveSent > 150) { lastLiveSent = now; send('live', { speaker: '환자', text: stt.interim.slice(0, 120) }); }
+    }
+    if (finals.length) {
+      stt.interim = ''; stt.interimAt = 0;
+      ses.liveBuffer = '';
+      showLive('', '');
+      finals.forEach(function (t) { sttCommit(t); });
     }
   }
 
-  function stopStt() {
-    sttWant = false;
-    clearTimeout(sttRestart);
-    if (recog) { try { recog.stop(); } catch (e) { /* ignore */ } }
+  function sttBegin() {
+    if (!SR || !stt.want || stt.running) return;
+    stt.lastAttemptAt = Date.now();
+    var r;
+    try { r = new SR(); } catch (e) { sttFail('음성인식을 만들 수 없습니다 — 브라우저를 새로고침하세요', true); return; }
+    recog = r;
+    r.lang = 'ko-KR';
+    r.continuous = true;
+    r.interimResults = true;
+    r.maxAlternatives = 1;
+    r.onstart = function () {
+      if (r !== recog) return;
+      stt.running = true;
+      stt.fails = 0;
+      ses.sttState = 'on';
+      ses.sttNote = '';
+      stt.startAt = Date.now();
+      stt.lastSpeechAt = Date.now();
+      hideSttAlert();
+      renderSessionStates();
+    };
+    r.onspeechstart = function () {
+      if (r !== recog) return;
+      stt.speechSeen = true;
+      stt.lastSpeechAt = Date.now();
+    };
+    r.onspeechend = function () {
+      if (r !== recog) return;
+      stt.lastSpeechAt = Date.now();
+    };
+    r.onresult = function (e) {
+      if (r !== recog) return;
+      sttHandleResult(e);
+    };
+    r.onerror = function (e) {
+      if (r !== recog) return;
+      var code = (e && e.error) || '';
+      if (code === 'no-speech' || code === 'aborted') return;   /* 무음·중단 — onend 에서 재시작 */
+      if (code === 'not-allowed' || code === 'service-not-allowed') {
+        sttFail('음성인식 권한이 차단되었습니다 — 주소창 자물쇠에서 마이크를 허용하세요', true);
+        return;
+      }
+      if (code === 'audio-capture') {
+        sttFail('마이크를 다른 기능(녹음)이 쓰고 있어 음성인식을 시작하지 못했습니다', false);
+        return;
+      }
+      if (code === 'network') {
+        sttFail('음성인식 서버에 연결하지 못했습니다(사내망·방화벽) — 다시 시도합니다', false);
+        return;
+      }
+      sttFail(sttErrText(code), false);
+    };
+    r.onend = function () {
+      if (r !== recog) return;
+      stt.running = false;
+      stt.lastEndAt = Date.now();
+      if (!stt.want) { setSttUi(false); return; }
+      if (ses.sttState !== 'error') {
+        ses.sttState = 'restart';
+        renderSessionStates();
+      }
+      clearTimeout(stt.restartTimer);
+      stt.restartTimer = setTimeout(sttBegin, Math.min(1200, 250 + 200 * Math.min(stt.fails, 4)));
+    };
+    try { r.start(); } catch (err) {
+      stt.running = false;
+      stt.fails++;
+      if (stt.fails > 6) {
+        sttFail('음성인식을 시작할 수 없습니다 (' + ((err && err.name) || '오류') + ') — ‘문자 변환 다시 시작’을 누르세요', false);
+        stt.fails = 0;
+        return;
+      }
+      clearTimeout(stt.restartTimer);
+      stt.restartTimer = setTimeout(sttBegin, 400);
+    }
+  }
+
+  function startStt() {
+    if (!SR) {
+      ses.sttState = 'unsupported';
+      ses.sttNote = '이 브라우저는 음성인식을 지원하지 않습니다 — 녹음 후 Whisper로 변환하세요';
+      renderSessionStates();
+      showSttAlert(ses.sttNote);
+      return;
+    }
+    stt.want = true;
+    stt.fails = 0;
+    stt.speechSeen = false;
+    stt.interim = ''; stt.interimAt = 0; stt.recent = [];
+    stt.lastResultAt = 0;
+    stt.startAt = Date.now();
+    stt.lastAttemptAt = 0;
+    sttBegin();
+  }
+
+  function sttRestartNow() {
+    clearTimeout(stt.restartTimer);
+    var old = recog;
+    recog = null;
+    stt.running = false;
+    if (old) { try { old.abort ? old.abort() : old.stop(); } catch (e) { /* ignore */ } }
+    stt.want = true;
+    stt.fails = 0;
+    stt.interim = ''; stt.interimAt = 0;
     ses.sttState = SR ? 'off' : 'unsupported';
+    sttBegin();
+  }
+
+  /* ‘문자 변환 다시 시작’ 버튼 */
+  function restartStt() {
+    hideSttAlert();
+    ses.sttNote = '';
+    sttRestartNow();
+    renderSessionStates();
+  }
+
+  function stopStt() {
+    stt.want = false;
+    stt.running = false;
+    clearTimeout(stt.restartTimer);
+    var old = recog;
+    recog = null;
+    if (old) { try { old.abort ? old.abort() : old.stop(); } catch (e) { /* ignore */ } }
+    stt.interim = ''; stt.interimAt = 0;
+    ses.sttState = SR ? 'off' : 'unsupported';
+    ses.sttNote = '';
     ses.liveBuffer = '';
     showLive('', '');
+    hideSttAlert();
     renderSessionStates();
+  }
+
+  /* 700ms 감시 — 중간 결과 확정 / 끊긴 인식기 재시작 / ‘결과 없음’ 감지 */
+  function sttTick() {
+    if (!ses.active) return;
+    if (stt.interim && Date.now() - stt.interimAt > 1500) sttCommitInterim();
+    if (!stt.want || ses.sttState === 'error') return;
+    var now = Date.now();
+    if (!stt.running) {
+      /* 시작 신호를 받지 못한 채로 계속 다시 만들지 않도록 3초 간격을 둔다 */
+      if (now - stt.lastAttemptAt > 3000) {
+        stt.fails++;
+        if (stt.fails > 8) sttFail('음성인식이 시작되지 않습니다 — 녹음이 마이크를 쓰고 있다면 ‘녹음 끄고 문자 변환만’을 누르세요', true);
+        else sttBegin();
+      }
+      return;
+    }
+    var ref = Math.max(stt.lastResultAt, stt.lastSpeechAt, stt.startAt);
+    if (now - ref > 12000) {
+      var sound = ses.micState === 'on' ? peakVal : 0;
+      if (sound > 10) {
+        sttFail('마이크는 소리를 받고 있는데 음성인식 결과가 없습니다 — 녹음이 마이크를 점유하고 있을 수 있습니다', false);
+      } else {
+        sttFail('음성인식이 12초 동안 응답하지 않았습니다 — 마이크·음성 서비스를 확인하세요', false);
+      }
+      sttRestartNow();
+    }
   }
 
   var liveTimer = null;
@@ -2135,6 +2327,61 @@
   }
 
   /* ============================================================ 세션 */
+  function micModeLabel(m) {
+    return m === 'stt' ? '문자 변환 우선' : m === 'rec' ? '녹음만' : '녹음+문자 동시';
+  }
+
+  function loadMicMode() {
+    var saved = null;
+    try { saved = localStorage.getItem(MIC_STORE); } catch (e) { /* ignore */ }
+    if (saved === 'stt' || saved === 'both' || saved === 'rec') ses.micMode = saved;
+    else ses.micMode = platform() === 'android' ? 'stt' : 'both';
+  }
+
+  function renderMicMode() {
+    $$('.mic-chip').forEach(function (b) {
+      var on = b.getAttribute('data-mic') === ses.micMode;
+      b.classList.toggle('active', on);
+      b.setAttribute('aria-pressed', on ? 'true' : 'false');
+    });
+    var hint = $('#micModeHint');
+    if (!hint) return;
+    if (ses.micMode === 'stt') hint.textContent = '마이크를 음성인식에만 씁니다 — 녹음 파일은 남지 않습니다. 안드로이드 권장.';
+    else if (ses.micMode === 'rec') hint.textContent = '녹음만 합니다 — 문자 변환 없이, API 키가 있으면 종료 후 Whisper로 변환합니다.';
+    else hint.textContent = platform() === 'android'
+      ? '안드로이드는 녹음과 음성인식이 마이크를 동시에 쓸 수 없어 문자 변환이 안 될 수 있습니다.'
+      : '녹음과 음성인식을 동시에 씁니다.';
+  }
+
+  function setMicMode(m) {
+    var next = (m === 'both' || m === 'rec') ? m : 'stt';
+    if (next === ses.micMode) return;
+    ses.micMode = next;
+    try { localStorage.setItem(MIC_STORE, next); } catch (e) { /* ignore */ }
+    renderMicMode();
+    if (ses.active) applyInputMode();
+    toast('마이크 사용: ' + micModeLabel(next));
+  }
+
+  /* 모드를 바꾸면 마이크 점유를 정리하고 새 방식으로 다시 시작한다 */
+  function applyInputMode() {
+    if (!ses.active) return;
+    ses.sttNote = '';
+    hideSttAlert();
+    if (ses.micMode === 'stt') {
+      stopRecording();
+      stopMic();
+      startStt();
+    } else if (ses.micMode === 'rec') {
+      stopStt();
+      startMic().then(function () { startRecording(); }).catch(function () { /* startMic 가 안내 */ });
+    } else {
+      startMic().then(function () { startRecording(); }).catch(function () { /* startMic 가 안내 */ });
+      if (!stt.running) startStt();
+    }
+    renderSessionStates();
+  }
+
   function startSession() {
     if (ses.active) return;
     ses.active = true;
@@ -2143,18 +2390,32 @@
     ses.sttNote = '';
     ses.liveBuffer = '';
     S.lastProvisional = '';
+    hideSttAlert();
     var btn = $('#sessionStart'); if (btn) btn.disabled = true;
     var stop = $('#sessionStop'); if (stop) stop.disabled = false;
     var timer = $('#sessionTimer'); if (timer) timer.classList.add('rec');
-    startMic().catch(function () {
-      if (ses.sttState === 'idle' || ses.sttState === 'on') {
+    var micFail = function () {
+      /* 녹음용 마이크가 막혀도 문자 변환이 돌고 있으면 중단으로 표시하지 않는다 */
+      if (stt.running || ses.sttState === 'on') return;
+      if (ses.sttState === 'idle' || ses.sttState === 'off') {
         ses.sttState = 'error';
-        ses.sttNote = '마이크 없음';
+        ses.sttNote = '마이크를 열 수 없습니다 — 녹음 파일을 쓰거나 ‘문자 변환 우선’으로 바꾸세요';
         renderSessionStates();
+        showSttAlert(ses.sttNote);
       }
-    });
-    startRecording();
-    startStt();
+    };
+    if (ses.micMode === 'stt') {
+      /* 마이크를 녹음이 차지하지 않도록 getUserMedia 를 아예 열지 않는다 */
+      startStt();
+    } else if (ses.micMode === 'rec') {
+      startMic().catch(micFail);
+      startRecording();
+    } else {
+      startMic().catch(micFail);
+      startRecording();
+      startStt();
+      if (platform() === 'android') toast('안드로이드는 녹음과 음성인식을 동시에 못 씁니다 — 문자 변환이 안 되면 ‘녹음 끄고 문자 변환만’');
+    }
     scheduleProvisional();
     ses.timer = setInterval(function () {
       ses.seconds = Math.floor((Date.now() - ses.startedAt) / 1000);
@@ -2162,6 +2423,8 @@
       if (el) el.textContent = fmtDur(ses.seconds) + ' · 제한 없음';
       if (ses.recState === 'recording' && S.rec) { S.rec.seconds = ses.seconds; }
     }, 500);
+    clearInterval(ses.sttTimer);
+    ses.sttTimer = setInterval(sttTick, 700);
     renderSessionStates();
     send('session', { session: sessionPublic() });
   }
@@ -2170,6 +2433,7 @@
     if (!ses.active) return;
     ses.active = false;
     clearInterval(ses.timer);
+    clearInterval(ses.sttTimer);
     clearInterval(provisionalTimer);
     stopStt();
     stopRecording();
@@ -2179,32 +2443,35 @@
     setTimeout(function () { stopMic(); }, 400);
     renderSessionStates();
     send('session', { session: sessionPublic() });
-    toast('문진을 종료했습니다 — 녹음 파일은 아래에서 재생·저장할 수 있습니다');
+    toast('문진을 종료했습니다' + (ses.micMode === 'stt' ? ' — 문자 변환 결과는 문진로그에 남아 있습니다' : ' — 녹음 파일은 아래에서 재생·저장할 수 있습니다'));
   }
 
   function renderSessionStates() {
     var map = {
       mic: { on: '수음 중', off: '대기', denied: '권한 차단', unsupported: '미지원', idle: '대기' }[ses.micState] || '대기',
       rec: { recording: '녹음 중', done: '완료', error: '실패', unsupported: '미지원', idle: '대기' }[ses.recState] || '대기',
-      stt: { on: '변환 중', off: '대기', error: '중단', unsupported: '미지원', idle: '대기' }[ses.sttState] || '대기'
+      stt: { on: '변환 중', restart: '재시작 중', off: '대기', error: '중단', unsupported: '미지원', idle: '대기' }[ses.sttState] || '대기'
     };
+    var sttOnly = ses.micMode === 'stt';
     var set = function (id, v, cls) {
       var el = $('#' + id); if (!el) return;
       var b = el.querySelector('b'); if (b) b.textContent = v;
       el.className = 'st ' + (cls || '');
     };
-    set('stMic', map.mic, ses.micState === 'on' ? 'ok' : ses.micState === 'denied' ? 'bad' : '');
-    set('stRec', map.rec, ses.recState === 'recording' ? 'live' : ses.recState === 'done' ? 'ok' : ses.recState === 'error' ? 'bad' : '');
-    set('stStt', map.stt, ses.sttState === 'on' ? 'ok' : ses.sttState === 'error' ? 'bad' : '');
+    set('stMic', sttOnly ? (ses.active ? '음성인식 전용' : '대기') : map.mic, sttOnly ? (ses.active ? 'ok' : '') : ses.micState === 'on' ? 'ok' : ses.micState === 'denied' ? 'bad' : '');
+    set('stRec', sttOnly && ses.active ? '안 함' : map.rec, sttOnly ? '' : ses.recState === 'recording' ? 'live' : ses.recState === 'done' ? 'ok' : ses.recState === 'error' ? 'bad' : '');
+    set('stStt', map.stt, ses.sttState === 'on' ? 'ok' : ses.sttState === 'error' ? 'bad' : ses.sttState === 'restart' ? 'live' : '');
     set('stAi', S.ai.busy ? (S.ai.key ? '분석 중' : '기본 규칙 모드로 기록 중') : !S.ai.key ? '기본 규칙 모드' : S.ai.state === 'error' ? '오류 · 규칙' : 'OpenAI', S.ai.busy ? 'live' : S.ai.state === 'error' ? 'bad' : 'ok');
     var note = $('#sessionNote');
     if (note) {
-      if (ses.active && ses.recState === 'recording' && ses.sttState === 'error') note.textContent = '녹음 중 · 문자 변환 중단 (' + (ses.sttNote || '음성인식 오류') + ') — 녹음은 계속되고 있습니다. 종료 후 Whisper로 변환할 수 있습니다.';
+      if (ses.active && ses.sttState === 'error') note.textContent = '문자 변환 중단 (' + (ses.sttNote || '음성인식 오류') + ')' + (ses.recState === 'recording' ? ' — 녹음은 계속되고 있습니다.' : '') + ' 위 사유를 확인하고 ‘문자 변환 다시 시작’을 누르세요.';
+      else if (ses.active && sttOnly) note.textContent = '음성인식 전용 모드 — 마이크를 문자 변환에만 씁니다(녹음 파일은 남지 않습니다). 안드로이드는 녹음과 음성인식이 마이크를 동시에 쓸 수 없습니다. 녹음이 필요하면 위 ‘녹음+문자 동시’로 바꾸세요.';
+      else if (ses.active && ses.micMode === 'rec' && ses.recState === 'recording') note.textContent = '녹음 전용 모드 — 문자 변환 없이 녹음합니다. API 키가 있으면 종료 후 Whisper로 변환할 수 있습니다.';
       else if (ses.active && ses.recState === 'recording') note.textContent = '녹음 중 · 문자 변환 중 — 문장이 끝날 때마다 카드와 관제가 갱신됩니다. ‘문진 종료’까지 제한 없이 이어집니다.';
       else if (ses.active && (ses.micState === 'denied' || ses.recState === 'error')) note.textContent = '마이크 권한이 차단되어 녹음·문자 변환이 불가합니다 — 녹음 파일 선택, 직접 입력 또는 시연으로 기록할 수 있습니다.';
-      else if (ses.active && ses.recState !== 'recording') note.textContent = '문진 중 · 마이크/녹음 상태를 확인하세요. 직접 입력·시연으로도 기록할 수 있습니다.';
-      else if (!ses.active && ses.recState === 'done') note.textContent = '문진 종료 · 녹음 완료. API 키가 있으면 Whisper로 전체 문자 변환을 할 수 있습니다.';
-      else note.textContent = '‘문진 시작’을 누르면 녹음과 한국어 음성인식이 동시에 시작됩니다. 30초 제한 없이 ‘문진 종료’까지 이어집니다.';
+      else if (ses.active) note.textContent = '문진 중 · 마이크/녹음 상태를 확인하세요. 직접 입력·시연으로도 기록할 수 있습니다.';
+      else if (ses.recState === 'done') note.textContent = '문진 종료 · 녹음 완료. API 키가 있으면 Whisper로 전체 문자 변환을 할 수 있습니다.';
+      else note.textContent = '‘문진 시작’을 누르면 녹음과 한국어 음성인식이 시작됩니다. 30초 제한 없이 ‘문진 종료’까지 이어집니다.';
     }
     updateRecUi();
     if (S.mode === 'tablet') {
@@ -2222,8 +2489,10 @@
     var s = S.remoteSession;
     var el = $('#ctrlStt');
     if (el && s) {
-      var m = { on: '변환 중', off: '대기', error: '중단', unsupported: '미지원', idle: '대기' };
-      el.textContent = (s.active ? '녹음 중 · ' : '') + (m[s.stt] || '대기');
+      var m = { on: '변환 중', restart: '재시작 중', off: '대기', error: '중단', unsupported: '미지원', idle: '대기' };
+      var head = s.active ? (s.rec === 'recording' ? '녹음 중 · ' : s.micMode === 'stt' ? '문진 중 · ' : '문진 중 · ') : '';
+      el.textContent = head + (m[s.stt] || '대기') + (s.stt === 'error' && s.sttNote ? ' (' + String(s.sttNote).slice(0, 40) + ')' : '');
+      el.title = s.sttNote || '';
       el.className = s.stt === 'on' ? 'ok' : s.stt === 'error' ? 'rec-live' : '';
     }
   }
@@ -2500,6 +2769,19 @@
     $('#sessionStart').addEventListener('click', startSession);
     $('#sessionStop').addEventListener('click', stopSession);
     $('#whisperBtn').addEventListener('click', whisperRecording);
+
+    // 마이크 사용 방식 / 문자 변환 다시 시작
+    $$('.mic-chip').forEach(function (b) {
+      b.addEventListener('click', function () { setMicMode(b.getAttribute('data-mic')); });
+    });
+    var retry = $('#sttRetry');
+    if (retry) retry.addEventListener('click', function () {
+      if (!ses.active) { toast('먼저 ‘문진 시작’을 누르세요'); return; }
+      restartStt();
+      toast('문자 변환을 다시 시작했습니다');
+    });
+    var only = $('#sttOnlyMode');
+    if (only) only.addEventListener('click', function () { setMicMode('stt'); });
 
     $('#fileInput').addEventListener('change', function () {
       var f = this.files && this.files[0];
@@ -2880,13 +3162,25 @@
       },
       feed: function (text, meta) { enqueueUtterance(text, meta || {}); },
       startSession: startSession,
-      stopSession: stopSession
+      stopSession: stopSession,
+      micMode: function (m) { if (m) setMicMode(m); return ses.micMode; },
+      stt: function () { return { state: ses.sttState, note: ses.sttNote, want: stt.want, running: stt.running, interim: stt.interim, fails: stt.fails, mode: ses.micMode }; },
+      restartStt: restartStt,
+      /* 모의 SpeechRecognition 결과 주입 — 실제 마이크 없이 onresult 경로를 검증할 때만 쓴다 */
+      sttInject: function (text, isFinal) {
+        var alt = [{ transcript: text, confidence: 1 }];
+        alt.isFinal = !!isFinal;
+        sttHandleResult({ resultIndex: 0, results: [alt] });
+        return { interim: stt.interim, logs: S.logs.length };
+      }
     };
   }
 
   /* ============================================================ init */
   function init() {
     loadSettings();
+    loadMicMode();
+    renderMicMode();
     var pr = $('#pairRoom'); if (pr) pr.textContent = S.room;
     var cr = $('#ctrlRoom'); if (cr) cr.textContent = S.room;
     $$('.room-slot').forEach(function (el) { el.textContent = S.room; });
