@@ -198,7 +198,8 @@ main{padding:14px; max-width:1560px; margin:0 auto}
 @keyframes dots{0%{content:""}33%{content:"."}66%{content:".."}100%{content:"..."}}
 
 /* ---------- patient card ---------- */
-.card-panel{position:sticky;top:74px}
+.card-panel{position:static}
+/* sticky로 두면 아래 Pre-KTAS 패널 위를 덮어 '관제에 반영' 버튼 클릭을 가로챈다 — 겹치지 않게 static으로 둔다 */
 .card-sev{
   display:flex;align-items:center;gap:10px;padding:9px 11px;border-radius:11px;margin-bottom:12px;
   background:var(--line-2);border:1px solid var(--line);
@@ -282,7 +283,7 @@ body.mode-control .live-line{color:#8aa2bd}
 body.mode-control .live-line b{background:#16273a;color:#a9c1da}
 body.mode-control .empty{color:#6f88a3}
 
-.ctrl-card{position:sticky;top:74px}
+.ctrl-card{position:static}
 .ctrl-sev{
   display:flex;align-items:center;gap:10px;padding:12px 14px;border-radius:12px;margin-bottom:14px;
   background:#16273a;border:1px solid #24384f;
