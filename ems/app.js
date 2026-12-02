@@ -2058,7 +2058,7 @@
   var recog = null, lastLiveSent = 0;
   var stt = {
     want: false, running: false, fails: 0, speechSeen: false,
-    startAt: 0, lastResultAt: 0, lastSpeechAt: 0, lastEndAt: 0,
+    startAt: 0, lastResultAt: 0, lastSpeechAt: 0, lastEndAt: 0, lastAttemptAt: 0,
     restartTimer: null, interim: '', interimAt: 0, recent: []
   };
   var STT_ERR_TEXT = {
@@ -2159,6 +2159,7 @@
 
   function sttBegin() {
     if (!SR || !stt.want || stt.running) return;
+    stt.lastAttemptAt = Date.now();
     var r;
     try { r = new SR(); } catch (e) { sttFail('음성인식을 만들 수 없습니다 — 브라우저를 새로고침하세요', true); return; }
     recog = r;
@@ -2247,6 +2248,7 @@
     stt.interim = ''; stt.interimAt = 0; stt.recent = [];
     stt.lastResultAt = 0;
     stt.startAt = Date.now();
+    stt.lastAttemptAt = 0;
     sttBegin();
   }
 
@@ -2294,9 +2296,10 @@
     if (!stt.want || ses.sttState === 'error') return;
     var now = Date.now();
     if (!stt.running) {
-      if (now - stt.lastEndAt > 4000) {
+      /* 시작 신호를 받지 못한 채로 계속 다시 만들지 않도록 3초 간격을 둔다 */
+      if (now - stt.lastAttemptAt > 3000) {
         stt.fails++;
-        if (stt.fails > 8) sttFail('음성인식이 계속 끊겨 다시 시작하지 못했습니다', true);
+        if (stt.fails > 8) sttFail('음성인식이 시작되지 않습니다 — 녹음이 마이크를 쓰고 있다면 ‘녹음 끄고 문자 변환만’을 누르세요', true);
         else sttBegin();
       }
       return;
