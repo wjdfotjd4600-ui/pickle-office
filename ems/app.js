@@ -7,7 +7,7 @@
    ===================================================================== */
 (function () {
   'use strict';
-  window.__emsBuild = 'v2.8-2026-12-02';
+  window.__emsBuild = 'v2.9-2026-12-02';
 
   var CFG = window.EMS_CONFIG || {};
   var $ = function (s, r) { return (r || document).querySelector(s); };
@@ -129,7 +129,7 @@
   }
 
   function aiModeLabel() {
-    if (S.ai.busy) return 'OpenAI 분석 중';
+    if (S.ai.busy) return S.ai.key ? 'OpenAI 분석 중' : '기본 규칙 모드로 기록 중';
     if (!S.ai.key) return '키 미설정 · 기본 규칙 모드';
     if (S.ai.state === 'error') return 'OpenAI 오류 · 규칙 모드';
     return 'OpenAI 문맥 분석';
@@ -586,7 +586,19 @@
   }
 
   async function analyzeText(text) {
-    if (!S.ai.key) return ruleAnalyze(text, S.card);
+    if (!S.ai.key) {
+      /* 규칙 모드도 정상 동작이다. 처리 중에는 '기본 규칙 모드로 기록 중'으로만 표시한다. */
+      S.ai.busy = true;
+      updateAiUi();
+      renderSessionStates();
+      try {
+        return ruleAnalyze(text, S.card);
+      } finally {
+        S.ai.busy = false;
+        updateAiUi();
+        renderSessionStates();
+      }
+    }
     S.ai.busy = true;
     updateAiUi();
     try {
@@ -682,11 +694,13 @@
   }
 
   function applyAnalysis(res, text) {
-    var changed = false;
+    /* 실제로 바뀐 필드 목록을 돌려준다. 호출부는 truthy 여부와 강조 표시에 함께 쓴다. */
+    var touched = [];
+    function mark(k) { if (k && touched.indexOf(k) < 0) touched.push(k); }
     res.corrections.forEach(function (x) {
       if (!ALLOWED[x.field] || !validValue(x.field, x.to)) return;
       var before = S.card[x.field];
-      if (setField(x.field, x.to, { evidence: x.evidence || text, source: 'correction' })) changed = true;
+      if (setField(x.field, x.to, { evidence: x.evidence || text, source: 'correction' })) mark(x.field);
       if (String(before) !== String(x.to) && String(x.from) && x.field === 'age') {
         /* setField가 이미 이력을 남겼지만, 정정임을 명시하기 위해 마지막 항목을 보정 */
         var last = S.history[S.history.length - 1];
@@ -697,14 +711,15 @@
     res.corrections.forEach(function (x) { correctedFields[x.field] = 1; });
     res.updates.forEach(function (u) {
       if (correctedFields[u.field]) return;   /* 정정이 우선 */
-      if (u.field === 'symptom_present') { if (setSymptom(u.value, 'present', u.evidence || text)) changed = true; return; }
-      if (u.field === 'symptom_absent') { if (setSymptom(u.value, 'absent', u.evidence || text)) changed = true; return; }
-      if (u.field === 'chief') { if (u.value && setField('chief', u.value, { evidence: u.evidence || text })) changed = true; return; }
+      if (u.field === 'symptom_present') { if (setSymptom(u.value, 'present', u.evidence || text)) mark('chief'); return; }
+      if (u.field === 'symptom_absent') { if (setSymptom(u.value, 'absent', u.evidence || text)) mark('chief'); return; }
+      if (u.field === 'chief') { if (u.value && setField('chief', u.value, { evidence: u.evidence || text })) mark('chief'); return; }
       if (u.field === 'look' || u.field === 'mechanism') {
         if (!S.card.evidence[u.field]) S.card.evidence[u.field] = u.evidence || text;
+        mark(u.field);
         return;
       }
-      if (setField(u.field, u.value, { evidence: u.evidence || text })) changed = true;
+      if (setField(u.field, u.value, { evidence: u.evidence || text })) mark(u.field);
     });
     res.recheck.forEach(function (r) {
       if (!r || !r.reason) return;
@@ -714,11 +729,11 @@
     if (res.hints && res.hints.length) {
       S.aiHints = res.hints.slice();
     }
-    if (changed) {
+    if (touched.length) {
       S.card.updatedAt = Date.now();
       S.cardUpdated = S.card.updatedAt;
     }
-    return changed;
+    return touched;
   }
 
   /* ============================================================ Pre-KTAS */
@@ -1219,6 +1234,18 @@
     return t.title + ' · ' + t.code + (t.path && t.path.length ? ' · ' + t.path.join(' > ') : '');
   }
 
+  /* 사내 보고 초안(사내메신저·문자 0보)에는 대원이 직접 확정한 등급만 넣는다.
+     앱이 자동 대조한 추천 등급(S.triage)은 화면 참고용이다. */
+  function reportTriageConfirmed() {
+    return Boolean(S.manualLevel);
+  }
+  function reportTriageLine() {
+    return reportTriageConfirmed() ? levelTitle(S.manualLevel) + ' (대원 수동 확정)' : '';
+  }
+  function reportTriageText() {
+    return reportTriageConfirmed() ? reportTriageLine() : '미확정 (대원 확인 전 · 화면 추천은 참고용)';
+  }
+
   function groupEnabled(which, key) {
     var g = S.reportGroups[which] || {};
     return g[key] !== false;
@@ -1231,6 +1258,11 @@
   function fmtTimeHM(ts) {
     var d = new Date(ts || Date.now());
     return pad(d.getHours()) + ':' + pad(d.getMinutes());
+  }
+  /* 사내메신저 표기: 16:48 → 16시 48분 */
+  function fmtTimeKorHM(ts) {
+    var d = new Date(ts || Date.now());
+    return pad(d.getHours()) + '시 ' + pad(d.getMinutes()) + '분';
   }
   function localDateTimeValue(ts) {
     var d = new Date(ts || Date.now());
@@ -1263,7 +1295,10 @@
     if (groupEnabled('share', 'consciousness')) {
       if (c.avpu || c.gcs) parts.push('의식 ' + (c.avpu || '') + (c.gcs ? (c.avpu ? '·' : '') + 'GCS ' + c.gcs : ''));
     }
-    if (groupEnabled('share', 'triage') && S.triage && S.triage.level) parts.push('Pre-KTAS ' + triageLine());
+    if (groupEnabled('share', 'triage')) {
+      var tr = reportTriageLine();
+      if (tr) parts.push('Pre-KTAS ' + tr);
+    }
     if (groupEnabled('share', 'transport') && c.transport) parts.push('이송 ' + c.transport);
     if (groupEnabled('share', 'memo') && c.memo) parts.push('특이사항 ' + c.memo);
     return parts.length ? parts.join(' · ') : '접수 내용 확인 중';
@@ -1291,7 +1326,7 @@
     var site = i.site || '사업장';
     var place = ((i.location || '') + ' ' + (i.detail || '')).trim() || '미확인';
     return '<<' + site + ' 구급출동>>\n' +
-      '- 일시 : ' + fmtDateKor(i.receivedAt) + ' ' + fmtTimeHM(i.receivedAt) + '\n' +
+      '- 일시 : ' + fmtDateKor(i.receivedAt) + ' ' + fmtTimeKorHM(i.receivedAt) + '\n' +
       '- 장소 : ' + place + '\n' +
       '- 내용 : ' + (i.content || autoContent());
   }
@@ -1330,7 +1365,7 @@
       L.push('활력징후: ' + (v.length ? v.join(' · ') : '미확인'));
     }
     if (groupEnabled(which, 'consciousness')) L.push('의식: ' + (c.avpu ? c.avpu + (c.gcs ? ' · GCS ' + c.gcs : '') : (c.gcs ? 'GCS ' + c.gcs : '미확인')));
-    if (groupEnabled(which, 'triage')) L.push('Pre-KTAS: ' + triageLine());
+    if (groupEnabled(which, 'triage')) L.push('Pre-KTAS: ' + reportTriageText());
     if (groupEnabled(which, 'transport')) {
       L.push('이송 예정: ' + (c.transport || '미정'));
       L.push('특이사항: ' + (c.memo || '—'));
@@ -1348,7 +1383,7 @@
       symptoms: (c.symptoms || []).map(function (x) { return x.name + (x.status === 'absent' ? ' 없음' : ''); }).join(', '),
       sys: c.sys, dia: c.dia, pulse: c.pulse, rr: c.rr, spo2: c.spo2, temp: c.temp, pain: c.pain,
       avpu: c.avpu, gcs: c.gcs, transport: c.transport, memo: c.memo,
-      triage: triageLine(),
+      triage: reportTriageText(),
       grade: S.intake.grade, area: S.intake.area,
       site: S.intake.site, location: S.intake.location, detail: S.intake.detail
     };
@@ -1583,7 +1618,10 @@
     if (!text) return;
     analyzeQueue = analyzeQueue.then(function () { return processUtterance(text, meta || {}); }).catch(function (e) {
       console.warn('[분석]', e);
-      toast('문맥 분석 중 오류 — 규칙 모드로 기록했습니다');
+      /* 키 미설정은 오류가 아니라 정상 동작(기본 규칙 모드)이다.
+         실제로 이 발화를 반영하지 못했을 때만, 모드에 맞는 문구로 알린다. */
+      if (S.ai.key) toast('문맥 분석 중 오류 — 이 발화는 규칙 모드로 기록했습니다');
+      else toast('기본 규칙 모드로 기록 중 — 이 발화는 카드에 반영하지 못했습니다');
     });
   }
 
@@ -2154,7 +2192,7 @@
     set('stMic', map.mic, ses.micState === 'on' ? 'ok' : ses.micState === 'denied' ? 'bad' : '');
     set('stRec', map.rec, ses.recState === 'recording' ? 'live' : ses.recState === 'done' ? 'ok' : ses.recState === 'error' ? 'bad' : '');
     set('stStt', map.stt, ses.sttState === 'on' ? 'ok' : ses.sttState === 'error' ? 'bad' : '');
-    set('stAi', S.ai.busy ? '분석 중' : !S.ai.key ? '규칙 모드' : S.ai.state === 'error' ? '오류 · 규칙' : 'OpenAI', S.ai.busy ? 'live' : S.ai.state === 'error' ? 'bad' : 'ok');
+    set('stAi', S.ai.busy ? (S.ai.key ? '분석 중' : '기본 규칙 모드로 기록 중') : !S.ai.key ? '기본 규칙 모드' : S.ai.state === 'error' ? '오류 · 규칙' : 'OpenAI', S.ai.busy ? 'live' : S.ai.state === 'error' ? 'bad' : 'ok');
     var note = $('#sessionNote');
     if (note) {
       if (ses.active && ses.recState === 'recording' && ses.sttState === 'error') note.textContent = '녹음 중 · 문자 변환 중단 (' + (ses.sttNote || '음성인식 오류') + ') — 녹음은 계속되고 있습니다. 종료 후 Whisper로 변환할 수 있습니다.';
