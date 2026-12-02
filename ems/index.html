@@ -17,7 +17,18 @@
 <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png">
 <link rel="icon" type="image/png" sizes="64x64" href="./icons/favicon-64.png">
 
-<link rel="stylesheet" href="styles.css?v=23">
+<link rel="stylesheet" href="styles.css?v=24">
+<script>
+  /* v2.12 — 콘솔 오류 수집(진단 리포트에 포함) */
+  window.__errs = window.__errs || [];
+  window.addEventListener('error', function (e) {
+    window.__errs.push({ t: Date.now(), m: String((e && e.message) || (e && e.error) || 'error'), at: (e && e.filename ? e.filename.split('/').pop() : '') + ':' + (e && e.lineno) });
+  });
+  window.addEventListener('unhandledrejection', function (e) {
+    var r = e && e.reason;
+    window.__errs.push({ t: Date.now(), m: 'unhandledrejection: ' + String((r && r.message) || r) });
+  });
+</script>
 </head>
 <body class="mode-tablet">
 
@@ -86,6 +97,25 @@
             <div class="st" id="stAi"><span class="k">문맥 분석</span><b>대기</b></div>
           </div>
 
+          <!-- v2.12: 목소리 유입과 글자 변환을 분리해 현장에서 바로 구분 -->
+          <div class="voice-stage" id="voiceStage">
+            <div class="vs-col vs-voice">
+              <div class="vs-head"><span class="vs-dot" id="vsDot"></span>목소리 유입 <small>마이크에 들어왔는지</small></div>
+              <div class="vs-chips">
+                <span class="vs-chip"><em>오디오</em><b id="vsAudio">—</b></span>
+                <span class="vs-chip"><em>소리</em><b id="vsSound">—</b></span>
+                <span class="vs-chip"><em>발화</em><b id="vsSpeech">—</b></span>
+              </div>
+              <div class="vs-meter"><span id="vsLevel">음량 —</span><span id="vsLastVoice">최근 발화 —</span></div>
+            </div>
+            <div class="vs-col vs-text">
+              <div class="vs-head">글자 변환 <small>문장으로 바뀌었는지</small></div>
+              <div class="vs-text-state" id="vsTextState">대기</div>
+              <div class="vs-interim" id="vsInterim">문진을 시작하면 글자 변환이 시작됩니다</div>
+              <div class="vs-counts"><span>확정 <b id="vsFinalCount">0</b></span><span>임시 <b id="vsInterimCount">0</b></span><span>누락·의심 <b id="vsDropCount">0</b></span></div>
+            </div>
+          </div>
+
           <div class="session-note" id="sessionNote">‘문진 시작’을 누르면 녹음과 한국어 음성인식이 시작됩니다. 30초 제한 없이 ‘문진 종료’까지 이어집니다.</div>
 
           <div class="stt-alert hidden" id="sttAlert" role="alert" aria-live="assertive">
@@ -131,6 +161,34 @@
             <button id="whisperBtn" class="btn btn-sm hidden" type="button">녹음 전체 문자 변환 (Whisper)</button>
             <span class="hint" id="recInfo"></span>
           </div>
+
+          <!-- v2.12: 10문장 정량 시험 리포트 -->
+          <details class="test-panel" id="testPanel">
+            <summary>10문장 시험 리포트 <b id="testCount">0 / 10</b> <small>모드별 정량 비교 · 복사/JSON</small></summary>
+            <div class="test-tools">
+              <button class="btn btn-sm" id="testStart" type="button">▶ 시험 시작</button>
+              <button class="btn btn-sm" id="testStop" type="button">■ 시험 종료·리포트</button>
+              <button class="btn btn-tiny" id="testCopy" type="button">리포트 복사</button>
+              <button class="btn btn-tiny btn-ghost" id="testJson" type="button">JSON 저장</button>
+              <span class="hint" id="testState">대기</span>
+            </div>
+            <div class="hint test-hint">대본 10문장을 평소 목소리로 읽으세요. ‘시험 시작’을 누르면 문진도 함께 시작됩니다. 각 줄의 <b>직접 확인</b>을 체크하면 자동 대조 대신 수동 대조로 계산합니다.</div>
+            <div class="test-script" id="testScript"></div>
+            <div class="test-report" id="testReport"></div>
+          </details>
+
+          <!-- v2.12: 단계별 진단 로그 -->
+          <details class="diag-panel" id="diagPanel">
+            <summary>단계별 진단 로그 <b id="diagCount">0</b> · 재시작 공백 <b id="diagGapLast">—</b> <small>음성 감지 → 임시 → 확정 → 관제 도착</small></summary>
+            <div class="diag-tools">
+              <button class="btn btn-tiny" id="diagCopy" type="button">진단 JSON 복사</button>
+              <button class="btn btn-tiny" id="diagDownload" type="button">JSON 파일 저장</button>
+              <button class="btn btn-tiny btn-ghost" id="diagClear" type="button">지우기</button>
+              <label class="diag-auto"><input type="checkbox" id="diagAuto" checked> 자동 스크롤</label>
+            </div>
+            <div class="diag-summary" id="diagSummary"></div>
+            <div class="diag-list" id="diagList"></div>
+          </details>
 
           <details class="fallback-details">
             <summary>음성인식이 안 되는 기기 · 녹음 파일로 처리</summary>
@@ -516,6 +574,18 @@
             <h2>실시간 문진 로그</h2>
             <span class="hint"><b id="ctrlLogCount">0</b>건 · 화자 자동 판별</span>
           </div>
+
+          <!-- v2.12: 현장 4단계가 관제에 어떻게 도착하는지 -->
+          <div class="ctrl-stage" id="ctrlStage">
+            <div class="cs-item"><span>① 음성 감지</span><b class="cs-val" id="ctrlVsAudio">—</b></div>
+            <div class="cs-item"><span>소리</span><b class="cs-val" id="ctrlVsSound">—</b></div>
+            <div class="cs-item"><span>발화</span><b class="cs-val" id="ctrlVsSpeech">—</b></div>
+            <div class="cs-item"><span>② 임시 → ③ 확정</span><b class="cs-val" id="ctrlVsText">대기</b></div>
+            <div class="cs-item wide"><span>임시 문장</span><b class="cs-interim" id="ctrlVsInterim">—</b></div>
+            <div class="cs-item"><span>④ 관제 도착</span><b class="cs-val" id="ctrlVsArrive">—</b></div>
+            <div class="cs-item"><span>재시작 공백</span><b class="cs-val" id="ctrlVsGap">—</b></div>
+          </div>
+
           <div class="log big" id="ctrlLog">
             <div class="empty">태블릿의 발화를 기다리는 중입니다…</div>
           </div>
@@ -623,6 +693,6 @@ window.addEventListener('unhandledrejection', function (e) { window.__errs.push(
 </script>
 <script src="vendor/qrcode.js"></script>
 <script src="config.js"></script>
-<script src="app.js?v=23"></script>
+<script src="app.js?v=24"></script>
 </body>
 </html>

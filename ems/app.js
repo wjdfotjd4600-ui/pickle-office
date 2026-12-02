@@ -7,7 +7,7 @@
    ===================================================================== */
 (function () {
   'use strict';
-  window.__emsBuild = 'v2.11-2026-12-02';
+  window.__emsBuild = 'v2.12-2026-12-02';
 
   var CFG = window.EMS_CONFIG || {};
   var $ = function (s, r) { return (r || document).querySelector(s); };
@@ -57,6 +57,8 @@
       smell: '무', type: '인적', grade: '', area: '사내', org: '', name: '', contact: '', ppe: '', hospital: '', etc: '', external: false
     },
     reports: { zero: { dirty: false, auto: true }, msg: { dirty: false, auto: true } },
+    remoteStage: null,
+    rxLog: null,
     whisper: null
   };
 
@@ -1720,6 +1722,7 @@
           (l.speakerWhy && l.speakerWhy.length ? ' · 판정: ' + esc(l.speakerWhy.join(', ')) : '') + '">' + esc(spkLabel(l.speaker)) + '</button>') +
       '<span class="ttype ' + (TYPE_CLASS[l.type] || 'e') + '">' + esc(l.type || '발화') + '</span>' +
       '<span class="txt">' + esc(l.text) + '</span>' +
+      '<span class="ack" data-ack="' + esc(l.id) + '">' + (l.ackAt ? '관제 ✓ ' + ((l.ackAt - l.ts) / 1000).toFixed(1) + 's' : '') + '</span>' +
       '<span class="t">' + fmtTime(l.ts) + '</span>' +
       (sys ? '' : '<div class="spk-pick" hidden><span class="spk-pick-k">화자 정정</span>' +
         '<button type="button" data-setspk="대원">대원</button>' +
@@ -1833,6 +1836,7 @@
     S.logs.push(entry);
     if (S.logs.length > 400) S.logs.shift();
     appendLogEl(entry);
+    testOnLog(entry);
     if (opts.broadcast) send('log', { id: entry.id, speaker: entry.speaker, type: entry.type, text: entry.text, ts: entry.ts, source: entry.source });
     persist();
     if (S.mode === 'control') { $('#ctrlLast').textContent = fmtTime(Date.now()); S.lastRx = Date.now(); }
@@ -1884,7 +1888,7 @@
     /* [v2.11] '미상'을 억지로 환자로 바꾸지 않는다 — 현장에서 1탭으로 교정한다. */
     if (!res.speaker) res.speaker = classifySpeaker(text, res.type, { last: last }).speaker;
     var id = meta.id || uid();
-    addLog({ id: id, speaker: res.speaker, type: res.type, text: text, ts: meta.ts || Date.now(), source: res.source, speakerWhy: res.speakerWhy || null }, { broadcast: true });
+    addLog({ id: id, speaker: res.speaker, type: res.type, text: text, ts: meta.ts || Date.now(), source: res.source, viaStt: meta.source === 'stt', speakerWhy: res.speakerWhy || null }, { broadcast: true });
     var changed = applyAnalysis(res, text);
     if (changed) {
       refreshTriage();
@@ -2040,8 +2044,38 @@
     if (ev === 'rec') { S.rec = p.rec || S.rec; updateRecUi(); return; }
     if (ev === 'session') { S.remoteSession = p.session; renderRemoteSession(); return; }
     if (ev === 'log') {
+      /* [v2.12] 관제가 실제로 받은 시각을 태블릿에 돌려준다 — ‘관제 도착’ 단계 추적.
+         이미 화면에 있는 문장이 다시 와도 ack 는 보낸다(태블릿이 ack 를 놓쳤을 때 복구). */
+      if (S.mode === 'control') {
+        send('control-ack', { id: p.id, kind: 'log', ts: p.ts, rxAt: Date.now() });
+        S.rxLog = { id: p.id, at: Date.now(), ts: p.ts, text: p.text };
+        renderCtrlStage();
+      }
       if (S.seen[p.id]) return;
       addLog({ id: p.id || uid(), speaker: p.speaker || '환자', type: p.type || '진술', text: p.text, ts: p.ts, source: p.source }, { broadcast: false });
+      return;
+    }
+    if (ev === 'control-ack') {
+      if (S.mode !== 'tablet') return;
+      var tgt = null;
+      for (var li = 0; li < S.logs.length; li++) if (S.logs[li].id === p.id) { tgt = S.logs[li]; break; }
+      var rx = Number(p.rxAt) || Date.now();
+      if (tgt) { tgt.ackAt = rx; }
+      var lat = Math.max(0, rx - (Number(p.ts) || rx));
+      diagStat.acks.push(lat);
+      if (diagStat.acks.length > 200) diagStat.acks.shift();
+      diagAdd('관제 도착', (p.kind === 'log' ? '문진로그' : '카드') + ' ' + lat + 'ms · “' + String((tgt && tgt.text) || '').slice(0, 40) + '”', { latency: lat });
+      $$('[data-ack]').forEach(function (el) {
+        if (el.getAttribute('data-ack') === p.id) el.textContent = '관제 ✓ ' + (lat / 1000).toFixed(1) + 's';
+      });
+      diagRefreshSummary();
+      renderStage();
+      return;
+    }
+    if (ev === 'stage') {
+      if (S.mode !== 'control') return;
+      S.remoteStage = p.stage || null;
+      renderCtrlStage();
       return;
     }
     if (ev === 'log-edit') {
@@ -2133,6 +2167,132 @@
   function traceEvent(ev, info) {
     trace.push({ t: Date.now(), ev: ev, info: info == null ? '' : String(info) });
     if (trace.length > 240) trace.shift();
+  }
+
+  /* ============================================================ 진단 로그 (v2.12)
+     음성 감지(audio/sound/speech) → 임시 인식(interim) → 확정(final/flush) → 관제 도착(control-ack)
+     네 단계를 같은 시계(ms)로 남겨, 현장에서 ‘어느 단계에서 말이 빠졌는지’ 바로 찾게 한다.
+     - 끊긴 지점: 발화가 시작됐는데 확정 없이 다음 발화가 시작되면 gapSuspects 로 표시한다.
+     - 재시작 공백: onend → onstart 사이 ms 를 모아 평균·최대를 요약에 보여 준다. */
+  var diagLog = [];
+  var DIAG_MAX = 700;
+  var diagStat = {
+    sessionAt: 0, speech: 0, sound: 0, audio: 0, interims: 0, finals: 0, flushes: 0, drops: 0,
+    ends: 0, restarts: [], acks: [], lastEndAt: 0, lastSpeechAt: 0,
+    pendingSpeechAt: 0, gapSuspects: 0, lastGap: null
+  };
+  var diagRenderTimer = null;
+
+  function ms3(t) {
+    var d = new Date(t || Date.now());
+    return pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds()) + '.' + ('00' + d.getMilliseconds()).slice(-3);
+  }
+
+  function diagClass(ev) {
+    if (/음성|발화|소리|오디오/.test(ev)) return 'voice';
+    if (/임시/.test(ev)) return 'interim';
+    if (/확정|반영/.test(ev)) return 'final';
+    if (/관제/.test(ev)) return 'ack';
+    if (/중단|끊김|오류|의심/.test(ev)) return 'warn';
+    return 'stt';
+  }
+
+  function diagAdd(ev, detail, extra) {
+    var e = { t: Date.now(), ev: ev, detail: detail == null ? '' : String(detail) };
+    if (extra) Object.keys(extra).forEach(function (k) { e[k] = extra[k]; });
+    diagLog.push(e);
+    if (diagLog.length > DIAG_MAX) diagLog.shift();
+    diagAppend(e);
+    return e;
+  }
+
+  function diagAppend(e) {
+    var list = $('#diagList');
+    if (!list) return;
+    var auto = $('#diagAuto');
+    var row = '<div class="dg-row dg-' + diagClass(e.ev) + '"><time>' + ms3(e.t) + '</time><b>' + esc(e.ev) + '</b><span>' + esc(e.detail) + '</span></div>';
+    list.insertAdjacentHTML('beforeend', row);
+    if (list.children.length > DIAG_MAX) list.removeChild(list.firstChild);
+    var cnt = $('#diagCount'); if (cnt) cnt.textContent = String(list.children.length);
+    if (auto && auto.checked) list.scrollTop = list.scrollHeight;
+    clearTimeout(diagRenderTimer);
+    diagRenderTimer = setTimeout(diagRefreshSummary, 180);
+  }
+
+  function diagRefreshSummary() {
+    var box = $('#diagSummary');
+    var last = $('#diagGapLast');
+    var g = diagStat.restarts;
+    var avg = g.length ? Math.round(g.reduce(function (a, b) { return a + b; }, 0) / g.length) : null;
+    var max = g.length ? Math.max.apply(null, g) : null;
+    var ack = diagStat.acks;
+    var aAvg = ack.length ? Math.round(ack.reduce(function (a, b) { return a + b; }, 0) / ack.length) : null;
+    if (last) last.textContent = diagStat.lastGap == null ? '—' : diagStat.lastGap + 'ms';
+    if (!box) return;
+    var bits = [];
+    bits.push('<span>발화 <b>' + diagStat.speech + '</b>회</span>');
+    bits.push('<span>임시 <b>' + diagStat.interims + '</b></span>');
+    bits.push('<span>확정 <b>' + diagStat.finals + '</b></span>');
+    bits.push('<span>재시작 <b>' + g.length + '</b>회' + (avg != null ? ' (평균 <b>' + avg + 'ms</b> / 최대 ' + max + 'ms)' : '') + '</span>');
+    bits.push('<span>관제 도착 <b>' + ack.length + '</b>' + (aAvg != null ? ' (평균 <b>' + aAvg + 'ms</b>)' : '') + '</span>');
+    if (diagStat.gapSuspects) bits.push('<span class="warn">끊김 의심 <b>' + diagStat.gapSuspects + '</b></span>');
+    if (diagStat.drops) bits.push('<span>중복/공백 제거 ' + diagStat.drops + '</span>');
+    box.innerHTML = bits.join('');
+  }
+
+  function diagRenderAll() {
+    var list = $('#diagList');
+    if (!list) return;
+    list.innerHTML = diagLog.map(function (e) {
+      return '<div class="dg-row dg-' + diagClass(e.ev) + '"><time>' + ms3(e.t) + '</time><b>' + esc(e.ev) + '</b><span>' + esc(e.detail) + '</span></div>';
+    }).join('');
+    var cnt = $('#diagCount'); if (cnt) cnt.textContent = String(diagLog.length);
+    list.scrollTop = list.scrollHeight;
+    diagRefreshSummary();
+  }
+
+  function diagExport() {
+    var g = diagStat.restarts;
+    return {
+      build: window.__emsBuild, mode: S.mode, room: S.room, micMode: ses.micMode,
+      exportedAt: new Date().toISOString(),
+      session: { active: ses.active, startedAt: diagStat.sessionAt ? new Date(diagStat.sessionAt).toISOString() : null, seconds: ses.seconds, stt: ses.sttState, note: ses.sttNote },
+      summary: {
+        speechStarts: diagStat.speech, interims: diagStat.interims, finals: diagStat.finals, flushes: diagStat.flushes,
+        drops: diagStat.drops, restarts: g.length,
+        avgRestartGapMs: g.length ? Math.round(g.reduce(function (a, b) { return a + b; }, 0) / g.length) : null,
+        maxRestartGapMs: g.length ? Math.max.apply(null, g) : null,
+        ackCount: diagStat.acks.length,
+        avgAckMs: diagStat.acks.length ? Math.round(diagStat.acks.reduce(function (a, b) { return a + b; }, 0) / diagStat.acks.length) : null,
+        gapSuspects: diagStat.gapSuspects
+      },
+      entries: diagLog.map(function (e) {
+        var o = { t: new Date(e.t).toISOString(), ms: e.t, ev: e.ev, detail: e.detail };
+        if (e.gap != null) o.gapMs = e.gap;
+        if (e.latency != null) o.latencyMs = e.latency;
+        return o;
+      }),
+      logs: S.logs.slice(-120).map(function (l) { return { ts: l.ts, speaker: l.speaker, type: l.type, text: l.text, source: l.source, ackAt: l.ackAt || null }; }),
+      test: testExport(),
+      errors: (window.__errs || []).slice(-30)
+    };
+  }
+
+  function diagCopy() {
+    copyText(JSON.stringify(diagExport(), null, 2), '진단 로그 JSON을 복사했습니다');
+  }
+
+  function diagDownload() {
+    try {
+      var blob = new Blob([JSON.stringify(diagExport(), null, 2)], { type: 'application/json' });
+      var url = URL.createObjectURL(blob);
+      var a = document.createElement('a');
+      a.href = url;
+      a.download = 'ems-diag-' + S.room + '-' + new Date().toISOString().slice(11, 19).replace(/:/g, '') + '.json';
+      document.body.appendChild(a); a.click(); document.body.removeChild(a);
+      setTimeout(function () { URL.revokeObjectURL(url); }, 4000);
+      toast('진단 JSON 파일을 저장했습니다');
+    } catch (e) { toast('JSON 저장 실패 — 복사 버튼을 쓰세요'); }
   }
 
   function buildMeter() {
@@ -2338,8 +2498,126 @@
   var stt = {
     want: false, running: false, fails: 0, speechSeen: false,
     startAt: 0, lastResultAt: 0, lastSpeechAt: 0, lastEndAt: 0, lastAttemptAt: 0,
-    restartTimer: null, interim: '', interimAt: 0, recent: [], noticeAt: 0
+    restartTimer: null, interim: '', interimAt: 0, recent: [], noticeAt: 0,
+    /* [v2.12] 단계 추적용 */
+    endReason: '', instStartAt: 0, instGotResult: false, quickEnds: 0,
+    audioOn: false, soundOn: false, speechOn: false,
+    audioAt: 0, soundAt: 0, speechAt: 0, speechEndAt: 0,
+    stage: 'wait', stageAt: 0, stageText: '', flushTimer: null
   };
+
+  /* ============================================================ 현장 상태 분리 (v2.12)
+     목소리 유입(SpeechRecognition audio/sound/speech 이벤트 + both/rec 모드 실제 음량)과
+     글자 변환(대기 / 임시 인식 중 / 확정 / 중단)을 따로 보여 준다.
+     대원이 “말이 마이크에 들어갔는지”와 “글자로 바뀌었는지”를 한눈에 구분하게 한다. */
+  var STAGE_LABEL = { wait: '대기', interim: '임시 인식 중', final: '확정', stopped: '중단' };
+
+  function agoText(ts) {
+    if (!ts) return '—';
+    var d = Date.now() - ts;
+    if (d < 0) d = 0;
+    if (d < 1000) return (d / 1000).toFixed(1) + '초 전';
+    if (d < 60000) return Math.round(d / 1000) + '초 전';
+    return Math.round(d / 60000) + '분 전';
+  }
+
+  function setTextStage(st, text) {
+    if (stt.stage === st && (text == null || text === stt.stageText)) { renderStage(); return; }
+    stt.stage = st;
+    stt.stageAt = Date.now();
+    if (text != null) stt.stageText = String(text || '');
+    renderStage();
+  }
+
+  function renderStage() {
+    if (!$('#voiceStage')) return;
+    var active = ses.active;
+    var sttOnly = ses.micMode === 'stt';
+    var label = active ? (STAGE_LABEL[stt.stage] || '대기') : '대기';
+    if (active && ses.sttState === 'error') label = '중단';
+    var ts = $('#vsTextState');
+    if (ts) {
+      ts.textContent = label;
+      ts.className = 'vs-text-state ' + (label === '확정' ? 'ok' : label === '임시 인식 중' ? 'live' : label === '중단' ? 'bad' : '');
+    }
+    var it = $('#vsInterim');
+    if (it) {
+      var t = stt.interim || (stt.stage === 'final' && stt.stageText ? stt.stageText : '');
+      it.textContent = t ? (stt.interim ? '“' + stt.interim + '”' : '확정 “' + t + '”') : (active ? '—' : '문진을 시작하면 글자 변환이 시작됩니다');
+      it.className = 'vs-interim' + (stt.interim ? ' live' : '');
+    }
+    var fa = $('#vsAudio'), fs = $('#vsSound'), fp = $('#vsSpeech');
+    if (fa) { fa.textContent = stt.audioOn ? '감지 중' : (stt.audioAt ? '종료' : '—'); fa.parentNode.className = 'vs-chip' + (stt.audioOn ? ' on' : ''); }
+    if (fs) { fs.textContent = stt.soundOn ? '소리 있음' : (stt.soundAt ? '조용' : '—'); fs.parentNode.className = 'vs-chip' + (stt.soundOn ? ' on' : ''); }
+    if (fp) { fp.textContent = stt.speechOn ? '말하는 중' : (stt.speechAt ? '발화 ' + agoText(stt.speechAt) : '—'); fp.parentNode.className = 'vs-chip' + (stt.speechOn ? ' on' : ''); }
+    var f1 = $('#vsFinalCount'); if (f1) f1.textContent = String(diagStat.finals);
+    var f2 = $('#vsInterimCount'); if (f2) f2.textContent = String(diagStat.interims);
+    var f3 = $('#vsDropCount'); if (f3) f3.textContent = String(diagStat.drops + diagStat.gapSuspects);
+    var lv = $('#vsLevel');
+    if (lv) {
+      if (sttOnly) lv.textContent = '음량계: 음성인식 전용 모드(녹음 없음)';
+      else if (ses.micState === 'on' && analyser) lv.textContent = '음량 ' + Math.round(peakVal) + '%';
+      else lv.textContent = '음량 —';
+    }
+    var lw = $('#vsLastVoice');
+    if (lw) lw.textContent = '최근 발화 ' + agoText(stt.speechAt || stt.soundAt || stt.audioAt);
+  }
+
+  /* 강제 재시작이 침묵 후 첫 발화를 자르지 않게 — 발화가 방금 시작됐으면 건드리지 않는다 */
+  function speechJustStarted(winMs) {
+    return stt.speechOn || (stt.lastSpeechAt && Date.now() - stt.lastSpeechAt < (winMs || 2000));
+  }
+
+  /* 음성 이벤트 공통 처리 — 단계 표시·진단 로그·관제 단계 전송 */
+  function voiceEvent(kind, detail) {
+    var now = Date.now();
+    if (kind === 'audio.start') { stt.audioOn = true; stt.audioAt = now; diagStat.audio++; diagAdd('음성 감지', '오디오 입력 시작(audiostart)'); }
+    else if (kind === 'audio.end') { stt.audioOn = false; diagAdd('음성 감지', '오디오 입력 종료(audioend)'); }
+    else if (kind === 'sound.start') { stt.soundOn = true; stt.soundAt = now; diagStat.sound++; diagAdd('음성 감지', '소리 감지(soundstart)' + (ses.micMode !== 'stt' ? ' · 음량 ' + Math.round(peakVal) + '%' : '')); }
+    else if (kind === 'sound.end') { stt.soundOn = false; diagAdd('음성 감지', '소리 종료(soundend)'); }
+    else if (kind === 'speech.start') {
+      stt.speechOn = true; stt.speechAt = now; stt.speechEndAt = 0; diagStat.speech++;
+      /* 앞 발화의 임시 결과가 남아 있으면 새 발화가 덮어쓰기 전에 확정한다 */
+      if (stt.interim && now - stt.interimAt > 250) sttCommitInterim('다음 발화 시작 전');
+      diagStat.pendingSpeechAt = now;
+      diagAdd('발화 시작', detail || ('음성인식 speechstart' + (ses.micMode !== 'stt' ? ' · 음량 ' + Math.round(peakVal) + '%' : '')));
+    } else if (kind === 'speech.end') {
+      stt.speechOn = false; stt.speechEndAt = now;
+      diagAdd('발화 끝', 'speechend — 400ms 안에 확정이 없으면 임시 문장을 확정');
+      scheduleSpeechendFlush();
+    }
+    setTextStage(stt.stage, null);
+    sendStage();
+  }
+
+  function scheduleSpeechendFlush() {
+    clearTimeout(stt.flushTimer);
+    var at = stt.speechEndAt || Date.now();
+    stt.flushTimer = setTimeout(function () {
+      if (!stt.interim) return;
+      if (stt.interimAt > at) return;         /* 그 사이 새 결과가 왔으면 그대로 둔다 */
+      if (Date.now() - stt.lastResultAt < 320) return;
+      sttCommitInterim('발화 끝 400ms');
+    }, 400);
+  }
+
+  /* 관제 화면에도 같은 단계를 보낸다(초당 4회 제한) */
+  var stageSentAt = 0;
+  function sendStage(force) {
+    if (S.mode !== 'tablet' || !subscribed) return;
+    var now = Date.now();
+    if (!force && now - stageSentAt < 250) return;
+    stageSentAt = now;
+    send('stage', {
+      stage: {
+        active: ses.active, micMode: ses.micMode, stt: ses.sttState, text: stt.stage,
+        audio: stt.audioOn, sound: stt.soundOn, speech: stt.speechOn,
+        audioAt: stt.audioAt, soundAt: stt.soundAt, speechAt: stt.speechAt,
+        interim: String(stt.interim || '').slice(0, 80), finalAt: stt.stage === 'final' ? stt.stageAt : 0,
+        level: ses.micMode === 'stt' ? null : Math.round(peakVal), finals: diagStat.finals, interims: diagStat.interims
+      }
+    });
+  }
   var STT_ERR_TEXT = {
     'not-allowed': '음성인식 권한이 차단되었습니다',
     'service-not-allowed': '음성인식 서비스가 차단되었습니다',
@@ -2380,8 +2658,10 @@
       reason = reason + ' — 녹음이 마이크를 점유하고 있습니다. ‘문자 변환 우선으로 계속’을 누르면 녹음만 정리하고 문진은 그대로 이어집니다.';
     }
     traceEvent('stt.fail', reason);
+    diagAdd('중단', reason);
     ses.sttState = 'error';
     ses.sttNote = reason;
+    setTextStage('stopped', '');
     if (fatal) { stt.want = false; clearTimeout(stt.restartTimer); }
     renderSessionStates();
     showSttAlert(reason);
@@ -2397,7 +2677,8 @@
   }
 
   /* 확정 문장을 문진로그로 — 같은 문장이 반복 보고되는 기기(안드로이드 누적형 결과)를 걸러 낸다 */
-  function sttCommit(text) {
+  var COMMIT_HOW = { final: '확정(isFinal)', flush: '중간확정(1.5초 무변화)', speechend: '발화 끝 확정', end: '인식기 종료 시 확정', next: '다음 발화 전 확정', stop: '문진 종료 시 확정' };
+  function sttCommit(text, how) {
     var t = String(text || '').replace(/\s+/g, ' ').trim();
     if (!t) return;
     var n = norm(t);
@@ -2405,21 +2686,37 @@
     var now = Date.now();
     for (var i = 0; i < stt.recent.length; i++) {
       var p = stt.recent[i];
-      if (now - p.at > 15000) continue;
-      if (p.n === n) return;
-      if (now - p.at < 6000 && p.n.length > 3 && n.indexOf(p.n) === 0 && n.length - p.n.length < 8) return;
+      /* 짧은 답변(‘네’·‘아니요’)은 15초 동안 같은 문장을 버리면 정당한 두 번째 답까지 사라진다.
+         짧은 문장은 3초만 중복으로 본다. */
+      var win = p.n.length <= 3 ? 3000 : 15000;
+      if (now - p.at > win) continue;
+      if (p.n === n) { diagStat.drops++; diagAdd('중복 제거', '“' + t + '” — ' + ((now - p.at) / 1000).toFixed(1) + '초 전 같은 문장'); return; }
+      if (now - p.at < 6000 && p.n.length > 3 && n.indexOf(p.n) === 0 && n.length - p.n.length < 8) {
+        diagStat.drops++; diagAdd('중복 제거', '“' + t + '” — 앞 문장의 누적 결과'); return;
+      }
     }
     stt.recent.push({ n: n, at: now });
     if (stt.recent.length > 12) stt.recent.shift();
-    enqueueUtterance(t, { ts: now, source: 'stt' });
+    var id = uid();
+    stt.pending = { id: id, text: t, at: now };
+    enqueueUtterance(t, { ts: now, source: 'stt', id: id, sttHow: how || 'final' });
+    stt.stageText = t;
+    diagStat.finals++;
+    if (/speechend|발화 끝/.test(COMMIT_HOW[how] || '')) diagStat.flushes++;
+    diagAdd('확정', '“' + t + '” · ' + (COMMIT_HOW[how] || how || 'isFinal'));
+    /* 발화가 있었는데 확정이 나왔으면 끊김 의심 해제 */
+    diagStat.pendingSpeechAt = 0;
+    setTextStage('final', t);
+    sendStage(true);
   }
 
-  function sttCommitInterim() {
+  function sttCommitInterim(how) {
     var t = stt.interim;
     stt.interim = ''; stt.interimAt = 0;
     ses.liveBuffer = '';
     showLive('', '');
-    if (t) sttCommit(t);
+    if (t) sttCommit(t, how || 'flush');
+    else renderStage();
   }
 
   /* onresult 본체 — 시험 하네스에서도 같은 경로를 호출한다 */
@@ -2429,6 +2726,7 @@
     stt.lastResultAt = now;
     stt.lastSpeechAt = now;
     stt.speechSeen = true;
+    stt.instGotResult = true;
     var interim = '', finals = [];
     for (var i = e.resultIndex || 0; i < e.results.length; i++) {
       var res = e.results[i];
@@ -2440,21 +2738,27 @@
     if (interim) {
       stt.interim = interim.trim();
       stt.interimAt = now;
+      diagStat.interims++;
       ses.liveBuffer = stt.interim;
       showLive('', stt.interim);
-      if (now - lastLiveSent > 150) { lastLiveSent = now; send('live', { speaker: '환자', text: stt.interim.slice(0, 120) }); }
+      diagAdd('임시 인식', '“' + stt.interim + '”');
+      setTextStage('interim', stt.interim);
+      if (now - lastLiveSent > 150) { lastLiveSent = now; send('live', { speaker: '환자', text: stt.interim.slice(0, 120) }); sendStage(); }
     }
     if (finals.length) {
       stt.interim = ''; stt.interimAt = 0;
       ses.liveBuffer = '';
       showLive('', '');
-      finals.forEach(function (t) { sttCommit(t); });
+      finals.forEach(function (t) { sttCommit(t, 'final'); });
     }
+    renderStage();
   }
 
   function sttBegin() {
     if (!SR || !stt.want || stt.running) return;
     stt.lastAttemptAt = Date.now();
+    stt.endReason = '';
+    stt.instGotResult = false;
     var r;
     try { r = new SR(); } catch (e) { sttFail('음성인식을 만들 수 없습니다 — 브라우저를 새로고침하세요', true); return; }
     recog = r;
@@ -2465,25 +2769,36 @@
     traceEvent('stt.begin');
     r.onstart = function () {
       if (r !== recog) return;
+      var now = Date.now();
       stt.running = true;
       stt.fails = 0;
+      stt.instStartAt = now;
       ses.sttState = 'on';
       ses.sttNote = '';
-      stt.startAt = Date.now();
-      stt.lastSpeechAt = Date.now();
+      stt.startAt = now;
+      stt.lastSpeechAt = now;
       hideSttAlert();
       traceEvent('stt.on');
+      /* onend → onstart 사이 실제 재시작 공백(ms)을 기록 — ‘말이 빠지는 구간’의 크기 */
+      if (stt.lastEndAt) {
+        var gap = now - stt.lastEndAt;
+        diagStat.restarts.push(gap);
+        if (diagStat.restarts.length > 200) diagStat.restarts.shift();
+        diagStat.lastGap = gap;
+        diagAdd('STT 재시작', '공백 ' + gap + 'ms' + (stt.quickEnds ? ' · 연속 ' + stt.quickEnds + '회' : ''), { gap: gap });
+      }
+      if (stt.stage !== 'final') setTextStage('wait', '');
+      renderStage();
       renderSessionStates();
+      sendStage(true);
     };
-    r.onspeechstart = function () {
-      if (r !== recog) return;
-      stt.speechSeen = true;
-      stt.lastSpeechAt = Date.now();
-    };
-    r.onspeechend = function () {
-      if (r !== recog) return;
-      stt.lastSpeechAt = Date.now();
-    };
+    /* 목소리 유입 단계 — 소리/발화가 들어왔는지 화면과 진단에 남긴다 */
+    r.onaudiostart = function () { if (r !== recog) return; voiceEvent('audio.start'); };
+    r.onaudioend = function () { if (r !== recog) return; voiceEvent('audio.end'); };
+    r.onsoundstart = function () { if (r !== recog) return; voiceEvent('sound.start'); };
+    r.onsoundend = function () { if (r !== recog) return; voiceEvent('sound.end'); };
+    r.onspeechstart = function () { if (r !== recog) return; stt.speechSeen = true; stt.lastSpeechAt = Date.now(); voiceEvent('speech.start'); };
+    r.onspeechend = function () { if (r !== recog) return; stt.lastSpeechAt = Date.now(); voiceEvent('speech.end'); };
     r.onresult = function (e) {
       if (r !== recog) return;
       sttHandleResult(e);
@@ -2491,6 +2806,7 @@
     r.onerror = function (e) {
       if (r !== recog) return;
       var code = (e && e.error) || '';
+      stt.endReason = code;
       traceEvent('stt.error', code);
       if (code === 'no-speech' || code === 'aborted') return;   /* 무음·중단 — onend 에서 재시작 */
       if (code === 'not-allowed' || code === 'service-not-allowed') {
@@ -2511,18 +2827,35 @@
       if (r !== recog) return;
       stt.running = false;
       stt.lastEndAt = Date.now();
-      traceEvent('stt.end');
-      if (!stt.want) { if (ses.sttState !== 'error') setSttUi(false); return; }
+      diagStat.lastEndAt = stt.lastEndAt;
+      diagStat.ends++;
+      traceEvent('stt.end', stt.endReason || 'normal');
+      /* 인식기가 끝나기 전에 받아 둔 임시 문장은 여기서 바로 확정한다(새 인스턴스가 덮어쓰기 전에) */
+      if (stt.interim) sttCommitInterim('end');
+      clearTimeout(stt.flushTimer);
+      /* 짧게 끝나고 결과도 없이 반복되면 재시작 폭주를 막기 위해 간격을 늘린다 */
+      var lived = Date.now() - (stt.instStartAt || 0);
+      if (lived < 700 && !stt.instGotResult) stt.quickEnds++;
+      else stt.quickEnds = 0;
+      diagAdd('STT 종료', (stt.endReason || '정상/무음') + ' · ' + lived + 'ms 유지' + (stt.instGotResult ? ' · 결과 있음' : ' · 결과 없음'));
+      if (!stt.want) { if (ses.sttState !== 'error') setSttUi(false); setTextStage('wait', ''); return; }
       if (ses.sttState !== 'error') {
         ses.sttState = 'restart';
         renderSessionStates();
       }
       clearTimeout(stt.restartTimer);
-      stt.restartTimer = setTimeout(sttBegin, Math.min(1200, 250 + 200 * Math.min(stt.fails, 4)));
+      var reason = stt.endReason;
+      /* 정상 종료(no-speech·aborted·이벤트 없음)는 음성이 끊긴 직후이므로 최소 지연으로 다시 켠다.
+         이전에는 250~1050ms 공백이 생겨 침묵 후 첫 발화가 잘렸다. */
+      var delay = (!reason || reason === 'no-speech' || reason === 'aborted') ? 40 : 250;
+      if (stt.quickEnds >= 3) delay = Math.min(1500, 250 * stt.quickEnds);
+      diagAdd('STT 재시작 예정', '+' + delay + 'ms' + (reason ? ' · ' + reason : ' · 정상 종료'));
+      stt.restartTimer = setTimeout(sttBegin, delay);
     };
     try { r.start(); } catch (err) {
       stt.running = false;
       stt.fails++;
+      diagAdd('STT 시작 실패', (err && err.name) || '오류');
       if (stt.fails > 6) {
         sttFail('음성인식을 시작할 수 없습니다 (' + ((err && err.name) || '오류') + ') — ‘문자 변환 다시 시작’을 누르세요', false);
         stt.fails = 0;
@@ -2537,8 +2870,10 @@
     if (!SR) {
       ses.sttState = 'unsupported';
       ses.sttNote = '이 브라우저는 음성인식을 지원하지 않습니다 — 녹음 후 Whisper로 변환하세요';
+      diagAdd('음성인식 미지원', ses.sttNote);
       renderSessionStates();
       showSttAlert(ses.sttNote);
+      setTextStage('stopped', '');
       return;
     }
     traceEvent('stt.start', ses.micMode);
@@ -2549,17 +2884,26 @@
     stt.lastResultAt = 0;
     stt.startAt = Date.now();
     stt.lastAttemptAt = 0;
+    stt.endReason = '';
+    stt.quickEnds = 0;
+    stt.audioOn = stt.soundOn = stt.speechOn = false;
+    stt.audioAt = stt.soundAt = stt.speechAt = stt.speechEndAt = 0;
+    stt.stage = 'wait'; stt.stageText = ''; stt.stageAt = Date.now();
+    diagAdd('음성인식 시작', micModeLabel(ses.micMode) + (S.mode === 'tablet' ? '' : ' · ' + S.mode));
+    renderStage();
     sttBegin();
   }
 
-  function sttRestartNow() {
+  function sttRestartNow(silent) {
     clearTimeout(stt.restartTimer);
     var old = recog;
     recog = null;
     stt.running = false;
+    if (stt.interim) sttCommitInterim('end');
     if (old) { try { old.abort ? old.abort() : old.stop(); } catch (e) { /* ignore */ } }
-    stt.want = true;
+    if (!silent) stt.want = true;
     stt.fails = 0;
+    stt.instGotResult = false;
     stt.interim = ''; stt.interimAt = 0;
     ses.sttState = SR ? 'off' : 'unsupported';
     sttBegin();
@@ -2605,23 +2949,39 @@
     stt.want = false;
     stt.running = false;
     clearTimeout(stt.restartTimer);
+    clearTimeout(stt.flushTimer);
     var old = recog;
     recog = null;
     if (old) { try { old.abort ? old.abort() : old.stop(); } catch (e) { /* ignore */ } }
     traceEvent('stt.stop');
+    diagAdd('음성인식 중지', '사용자/세션 종료');
     stt.interim = ''; stt.interimAt = 0;
     ses.sttState = SR ? 'off' : 'unsupported';
     ses.sttNote = '';
     ses.liveBuffer = '';
+    stt.audioOn = stt.soundOn = stt.speechOn = false;
     showLive('', '');
     hideSttAlert();
+    setTextStage('wait', '');
     renderSessionStates();
+    sendStage(true);
   }
 
-  /* 700ms 감시 — 중간 결과 확정 / 끊긴 인식기 재시작 / ‘결과 없음’ 감지 */
+  /* 700ms 감시 — 중간 결과 확정 / 끊긴 인식기 재시작 / ‘결과 없음’ 감지
+     [v2.12] 12초 무응답으로 무조건 오류·재시작하던 것을 고침:
+       · 소리만 있고 결과가 없으면(마이크 점유 의심)만 사유를 띄운다.
+       · 그냥 조용했을 뿐이면 45초까지 기다렸다가 **경고 없이 조용히 재순환**한다.
+       · 발화가 방금 시작됐으면(2초 이내) 절대 건드리지 않는다 — 침묵 후 첫 발화를 자르지 않게. */
   function sttTick() {
     if (!ses.active) return;
-    if (stt.interim && Date.now() - stt.interimAt > 1500) sttCommitInterim();
+    /* 임시 결과 확정 — 짧은 답변은 더 빨리 확정해 다음 발화에 덮이지 않게 한다 */
+    if (stt.interim && Date.now() - stt.interimAt > interimQuietMs()) sttCommitInterim('flush');
+    /* 발화가 있었는데 확정 없이 다음 발화가 시작된 경우 — 끊긴 지점 후보 */
+    if (diagStat.pendingSpeechAt && stt.speechOn && Date.now() - diagStat.pendingSpeechAt > 2500 && !stt.interim) {
+      diagStat.gapSuspects++;
+      diagAdd('끊김 의심', '발화 후 2.5초 안에 확정·임시 결과 없음 — 재시작 공백 또는 인식 누락');
+      diagStat.pendingSpeechAt = 0;
+    }
     if (!stt.want || ses.sttState === 'error') return;
     var now = Date.now();
     if (!stt.running) {
@@ -2633,16 +2993,27 @@
       }
       return;
     }
+    if (speechJustStarted(2000)) return;   /* 방금 말이 시작됐으면 재시작 금지 */
     var ref = Math.max(stt.lastResultAt, stt.lastSpeechAt, stt.startAt);
-    if (now - ref > 12000) {
+    var silentFor = now - ref;
+    if (silentFor > 12000) {
       var sound = ses.micState === 'on' ? peakVal : 0;
       if (sound > 10) {
+        diagAdd('중단', '마이크 음량은 있는데 12초간 결과 없음 — 녹음 점유 의심');
         sttFail('마이크는 소리를 받고 있는데 음성인식 결과가 없습니다 — 녹음이 마이크를 점유하고 있을 수 있습니다', false);
-      } else {
-        sttFail('음성인식이 12초 동안 응답하지 않았습니다 — 마이크·음성 서비스를 확인하세요', false);
+        sttRestartNow();
+      } else if (silentFor > 45000) {
+        /* 조용했을 뿐 — 오류로 표시하지 않고 조용히 새 인식기로 바꾼다 */
+        diagAdd('STT 재순환', '45초 무음 — 오류 아님, 경고 없이 재시작');
+        sttRestartNow(true);
       }
-      sttRestartNow();
     }
+  }
+
+  /* 짧은 답변일수록 빨리 확정: 500ms(1~5자) ~ 1.2초(20자 이상) */
+  function interimQuietMs() {
+    var n = norm(stt.interim || '').length;
+    return clamp(60 * n, 500, 1200);
   }
 
   var liveTimer = null;
@@ -2715,6 +3086,8 @@
     if (ses.active) return;
     ses.active = true;
     traceEvent('session.start', ses.micMode);
+    diagStat.sessionAt = Date.now();
+    diagAdd('세션 시작', micModeLabel(ses.micMode) + ' · ' + (S.mode === 'tablet' ? '태블릿' : '관제'));
     ses.startedAt = Date.now();
     ses.seconds = 0;
     ses.sttNote = '';
@@ -2756,6 +3129,7 @@
     clearInterval(ses.sttTimer);
     ses.sttTimer = setInterval(sttTick, 700);
     renderSessionStates();
+    renderStage();
     send('session', { session: sessionPublic() });
   }
 
@@ -2763,10 +3137,11 @@
     if (!ses.active) return;
     ses.active = false;
     traceEvent('session.stop');
+    diagAdd('세션 종료', '문진 종료 · 경과 ' + fmtDur(ses.seconds));
     clearInterval(ses.timer);
     clearInterval(ses.sttTimer);
     clearInterval(provisionalTimer);
-    if (stt.interim) sttCommitInterim();   /* 종료 직전까지 말한 중간 결과를 잃지 않게 */
+    if (stt.interim) sttCommitInterim('stop');   /* 종료 직전까지 말한 중간 결과를 잃지 않게 */
     stopStt();
     stopRecording();
     var btn = $('#sessionStart'); if (btn) btn.disabled = false;
@@ -2806,6 +3181,7 @@
       else note.textContent = '‘문진 시작’을 누르면 녹음과 한국어 음성인식이 시작됩니다. 30초 제한 없이 ‘문진 종료’까지 이어집니다.';
     }
     updateRecUi();
+    renderStage();
     if (S.mode === 'tablet') {
       clearTimeout(sessionSendTimer);
       sessionSendTimer = setTimeout(function () {
@@ -2815,6 +3191,31 @@
   }
 
   var sessionSendTimer = null;
+
+  /* 관제 화면의 4단계(음성 감지 → 임시 → 확정 → 관제 도착) */
+  function renderCtrlStage() {
+    if (S.mode !== 'control') return;
+    var s = S.remoteStage || {};
+    var lbl = function (id, v, cls) {
+      var el = $('#' + id); if (!el) return;
+      el.textContent = v;
+      el.className = 'cs-val ' + (cls || '');
+    };
+    var t = { wait: '대기', interim: '임시 인식 중', final: '확정', stopped: '중단' }[s.text] || '대기';
+    lbl('ctrlVsAudio', s.active ? (s.audio ? '감지 중' : (s.audioAt ? '종료' : '—')) : '—', s.audio ? 'on' : '');
+    lbl('ctrlVsSound', s.active ? (s.sound ? '소리 있음' : '조용') : '—', s.sound ? 'on' : '');
+    lbl('ctrlVsSpeech', s.active ? (s.speech ? '말하는 중' : (s.speechAt ? agoText(s.speechAt) : '—')) : '—', s.speech ? 'on' : '');
+    lbl('ctrlVsText', s.active ? t : '대기', t === '확정' ? 'ok' : t === '임시 인식 중' ? 'live' : t === '중단' ? 'bad' : '');
+    var it = $('#ctrlVsInterim');
+    if (it) it.textContent = s.interim ? '“' + s.interim + '”' : '—';
+    var ar = $('#ctrlVsArrive');
+    if (ar) {
+      var rx = S.rxLog;
+      ar.textContent = rx ? (fmtTime(rx.at) + ' · 지연 ' + Math.max(0, rx.at - (rx.ts || rx.at)) + 'ms') : '—';
+    }
+    var g = $('#ctrlVsGap');
+    if (g) g.textContent = diagStat.lastGap == null ? '—' : diagStat.lastGap + ' ms';
+  }
 
   function renderRemoteSession() {
     if (S.mode !== 'control') return;
@@ -2981,6 +3382,263 @@
     next();
   }
 
+  /* ============================================================ 10문장 시험 모드 (v2.12)
+     실기기 시험에서 모드별로 ‘관제에 몇 문장이 떴는지, 어떤 문장이 빠졌는지, 숫자·부정이
+     카드에 반영됐는지, 녹음이 남았는지’를 한 화면에서 확인·복사한다.
+     · 자동 대조: 각 대본 줄의 필수 키워드가 문진로그(음성 유입분)에 있는지로 판정.
+     · 수동 대조: 대원이 ‘직접 확인’을 체크한 줄만 수신으로 인정. */
+  var TEST_SCRIPT = [
+    { n: 1, text: '가슴이 아프세요?', tag: '질문', must: [['가슴'], ['아프세요', '아프신가요', '아프십니까', '아픈가요']] },
+    { n: 2, text: '아니요.', tag: '부정 단답', short: ['아니요', '아뇨', '아니', '아니에요', '아닙니다', '아니예요'] },
+    { n: 3, text: '10분 전부터 숨이 좀 차요.', tag: '숫자·증상', must: [['10분', '십분', '열분'], ['숨']] },
+    { n: 4, text: '63세예요.', tag: '숫자(나이)', must: [['63세', '63살', '예순세']], not: ['아니라', '아니고', '아니에요'] },
+    { n: 5, text: '혈압 150에 95, 산소포화도 93이에요.', tag: '활력징후', must: [['150'], ['95'], ['93']] },
+    { n: 6, text: '가슴은 안 아프고 숨만 차다는 말씀이시죠?', tag: '복창', must: [['가슴'], ['안 아프', '안아프', '아프지 않'], ['숨']] },
+    { n: 7, text: '네.', tag: '긍정 단답', short: ['네', '예', '응', '맞아요', '맞습니다', '그래요'] },
+    { n: 8, text: '부르면 잠깐 눈을 떴다가 다시 잠들어요.', tag: '의식 관찰', any: ['부르면', '눈을 떴다가', '눈을 뜨', '혼미', '기면', '몽롱'] },
+    { n: 9, text: '아 63세가 아니라 64세래요.', tag: '정정', must: [['63세', '63살'], ['64세', '64살']] },
+    { n: 10, text: '지금은 좀 괜찮아요.', tag: '추가 진술', must: [['괜찮', '좋아', '나아']] }
+  ];
+
+  var testRun = {
+    run: false, startedAt: 0, endedAt: 0, mode: '', baseline: null,
+    logs: [], manual: {}, manualMode: false, report: null, lastRenderAt: 0
+  };
+
+  function testNorm(t) { return norm(t); }
+
+  function testLineHit(item, text) {
+    var n = testNorm(text);
+    if (!n) return false;
+    if (item.not && item.not.some(function (w) { return n.indexOf(testNorm(w)) >= 0; })) return false;
+    if (item.short) return item.short.some(function (w) { return n === testNorm(w); });
+    if (item.any) return item.any.some(function (w) { return n.indexOf(testNorm(w)) >= 0; });
+    if (item.must) return item.must.every(function (group) { return group.some(function (w) { return n.indexOf(testNorm(w)) >= 0; }); });
+    /* 키워드가 없으면 문자 2-gram 유사도로 보조 판정 */
+    return testScore(item.text, text) >= 0.62;
+  }
+
+  function testScore(a, b) {
+    var x = testNorm(a), y = testNorm(b);
+    if (!x || !y) return 0;
+    if (x === y) return 1;
+    var grams = {};
+    for (var i = 0; i < x.length - 1; i++) grams[x.substr(i, 2)] = 1;
+    var keys = Object.keys(grams);
+    if (!keys.length) return x === y ? 1 : 0;
+    var hit = 0;
+    keys.forEach(function (g) { if (y.indexOf(g) >= 0) hit++; });
+    return hit / keys.length;
+  }
+
+  function testOnLog(entry) {
+    if (!testRun.run || S.mode !== 'tablet') return;
+    if (!entry || entry.speaker === '시스템' || !entry.viaStt) return;
+    testRun.logs.push({ id: entry.id, text: entry.text, ts: entry.ts, type: entry.type, speaker: entry.speaker });
+    if (Date.now() - testRun.lastRenderAt > 500) { testRun.lastRenderAt = Date.now(); testRender(); }
+  }
+
+  function testRows() {
+    var used = {};
+    return TEST_SCRIPT.map(function (item) {
+      var best = null;
+      testRun.logs.forEach(function (l, i) {
+        if (used[i]) return;
+        if (!testLineHit(item, l.text)) return;
+        var sc = testScore(item.text, l.text);
+        if (!best || sc > best.score) best = { i: i, log: l, score: sc };
+      });
+      if (best) used[best.i] = 1;
+      var manual = !!testRun.manual[item.n];
+      var status = manual ? 'manual' : best ? 'auto' : 'missing';
+      return { item: item, hit: best ? best.log : null, score: best ? best.score : 0, manual: manual, status: status };
+    });
+  }
+
+  function testSym(name) {
+    var s = (S.card.symptoms || []).filter(function (x) { return x.name === name; })[0];
+    return s ? s.status : '';
+  }
+
+  function testChestState() {
+    var s = testSym('흉통/가슴 답답함');
+    return s === 'absent' ? '없음' : s === 'present' ? '있음' : '미확인';
+  }
+
+  function testStats() {
+    var b = testRun.baseline || {};
+    var rest = diagStat.restarts.slice(b.restarts || 0);
+    var acks = diagStat.acks.slice(b.acks || 0);
+    return {
+      logsTotal: b.logs != null ? Math.max(0, S.logs.length - b.logs) : S.logs.length,
+      sttLogs: testRun.logs.length,
+      speech: diagStat.speech - (b.speech || 0),
+      finals: diagStat.finals - (b.finals || 0),
+      restarts: rest.length,
+      avgGap: rest.length ? Math.round(rest.reduce(function (a, c) { return a + c; }, 0) / rest.length) : null,
+      maxGap: rest.length ? Math.max.apply(null, rest) : null,
+      acks: acks.length,
+      avgAck: acks.length ? Math.round(acks.reduce(function (a, c) { return a + c; }, 0) / acks.length) : null,
+      drops: diagStat.drops - (b.drops || 0),
+      gapSuspects: diagStat.gapSuspects - (b.gapSuspects || 0)
+    };
+  }
+
+  function testCompute() {
+    var rows = testRows();
+    var matched = rows.filter(function (r) { return r.status !== 'missing'; }).length;
+    var missing = rows.filter(function (r) { return r.status === 'missing'; }).map(function (r) { return r.item; });
+    var negRow = rows[1] || null;
+    var negHit = negRow && negRow.status !== 'missing';
+    var chest = testChestState();
+    var recOn = ses.micMode !== 'stt';
+    var checks = [
+      {
+        label: '부정 답변 “아니요”', expected: '흉통 없음으로 기록',
+        actual: (negHit ? '수신됨 · 흉통 ' : '미수신 · 흉통 ') + chest,
+        verdict: negHit && chest === '없음' ? '일치' : !negHit && chest === '미확인' ? '미확인 유지(정상)' : negHit && chest === '미확인' ? '부정 수신·카드 미반영' : '확인 필요'
+      },
+      { label: '나이', expected: '64세(정정 반영)', actual: S.card.age ? S.card.age + '세' : '미확인', verdict: String(S.card.age) === '64' ? '일치' : !S.card.age ? '미확인' : '불일치' },
+      { label: '경과', expected: '10분 전', actual: S.card.onset || '미확인', verdict: /10\s*분/.test(S.card.onset || '') ? '일치' : '미확인' },
+      { label: '혈압', expected: '150 / 95', actual: (S.card.sys || '—') + ' / ' + (S.card.dia || '—'), verdict: String(S.card.sys) === '150' && String(S.card.dia) === '95' ? '일치' : '확인 필요' },
+      { label: '산소포화도', expected: '93%', actual: S.card.spo2 ? S.card.spo2 + '%' : '미확인', verdict: String(S.card.spo2) === '93' ? '일치' : '미확인' },
+      { label: '의식', expected: '재평가 필요(잠들었다가 깸)', actual: (S.card.conversation && S.card.conversation.state === 'reassess') ? '재평가 필요' : S.card.avpu ? 'AVPU ' + S.card.avpu : '미확인', verdict: (S.card.conversation && S.card.conversation.state === 'reassess') ? '일치' : '확인 필요' },
+      { label: '짧은 답변 2건(“아니요”·“네”)', expected: '2건 모두 문진로그', actual: [rows[1], rows[6]].filter(function (r) { return r && r.status !== 'missing'; }).length + ' / 2', verdict: [rows[1], rows[6]].every(function (r) { return r && r.status !== 'missing'; }) ? '일치' : '누락 있음' }
+    ];
+    var stats = testStats();
+    return {
+      build: window.__emsBuild, mode: ses.micMode, modeLabel: micModeLabel(ses.micMode),
+      startedAt: testRun.startedAt, endedAt: testRun.endedAt || Date.now(),
+      elapsed: Math.max(0, Math.round(((testRun.endedAt || Date.now()) - testRun.startedAt) / 1000)),
+      manualMode: testRun.manualMode,
+      expected: TEST_SCRIPT.length, matched: matched, missing: missing,
+      rows: rows, checks: checks, stats: stats,
+      chest: chest, negHit: !!negHit,
+      rec: {
+        exists: !!(recBlob && recBlob.size > 0), mode: ses.micMode,
+        state: ses.recState, seconds: (S.rec && S.rec.seconds) || 0,
+        kb: recBlob ? Math.round(recBlob.size / 1024) : 0, playable: !!recUrl,
+        note: !recOn ? '문자 변환 우선 모드 — 설계상 녹음 파일 없음' : (recBlob ? '녹음 파일 있음 · 재생 가능' : '녹음 파일 없음')
+      }
+    };
+  }
+
+  function testReportText(r) {
+    r = r || testCompute();
+    var L = [];
+    L.push('[구급문진 v2.12 · 10문장 시험 리포트]');
+    L.push('일시 ' + fmtTime(r.startedAt) + '~' + fmtTime(r.endedAt) + ' (' + r.elapsed + '초) · 모드 ' + r.modeLabel + (r.manualMode ? ' · 수동 대조' : ' · 자동 대조'));
+    L.push('');
+    L.push('① 관제에 뜬 문장: ' + r.matched + ' / ' + r.expected + '  (음성 문진로그 ' + r.stats.sttLogs + '건 / 전체 로그 ' + r.stats.logsTotal + '건)');
+    L.push('② 빠진 문장: ' + (r.missing.length ? r.missing.map(function (m) { return '#' + m.n + ' ' + m.text; }).join(' / ') : '없음'));
+    L.push('③ 숫자·부정 표현 확인:');
+    r.checks.forEach(function (c) { L.push('   - ' + c.label + ': 기대 ' + c.expected + ' / 실제 ' + c.actual + ' → ' + c.verdict); });
+    L.push('④ 녹음: ' + r.rec.note + (r.rec.exists ? ' (' + r.rec.seconds + '초, ' + r.rec.kb + 'KB, 재생 ' + (r.rec.playable ? '가능' : '불가') + ')' : ''));
+    L.push('');
+    L.push('단계: 발화 ' + r.stats.speech + '회 · 확정 ' + r.stats.finals + ' · 재시작 ' + r.stats.restarts + '회' + (r.stats.avgGap != null ? ' (평균 ' + r.stats.avgGap + 'ms / 최대 ' + r.stats.maxGap + 'ms)' : '') + ' · 관제 도착 ' + r.stats.acks + '건' + (r.stats.avgAck != null ? ' (평균 ' + r.stats.avgAck + 'ms)' : ''));
+    L.push('끊김 의심 ' + r.stats.gapSuspects + ' · 중복/공백 제거 ' + r.stats.drops + ' · 콘솔 오류 ' + ((window.__errs || []).length) + '건');
+    return L.join('\n');
+  }
+
+  function testExport() {
+    if (!testRun.startedAt) return null;
+    var r = testRun.report || testCompute();
+    return {
+      mode: r.mode, modeLabel: r.modeLabel, startedAt: new Date(r.startedAt).toISOString(), endedAt: new Date(r.endedAt).toISOString(),
+      matched: r.matched, expected: r.expected, manualMode: r.manualMode,
+      missing: r.missing.map(function (m) { return m.n + '. ' + m.text; }),
+      checks: r.checks, stats: r.stats, rec: r.rec,
+      rows: r.rows.map(function (x) { return { n: x.item.n, text: x.item.text, status: x.status, heard: x.hit ? x.hit.text : null, score: Math.round(x.score * 100) / 100 }; })
+    };
+  }
+
+  function testRowHtml(r) {
+    var st = r.status;
+    var badge = st === 'auto' ? '자동 일치' : st === 'manual' ? '직접 확인' : '누락';
+    var heard = r.hit ? ' · “' + esc(r.hit.text) + '”' : '';
+    return '<div class="ts-row ' + st + '">' +
+      '<span class="ts-n">' + r.item.n + '</span>' +
+      '<div class="ts-main"><b>' + esc(r.item.text) + '</b><small>' + esc(r.item.tag) + '</small></div>' +
+      '<span class="ts-badge ' + st + '">' + badge + heard + '</span>' +
+      '<label class="ts-manual"><input type="checkbox" data-test-manual="' + r.item.n + '"' + (r.manual ? ' checked' : '') + '> 직접 확인</label>' +
+      '</div>';
+  }
+
+  function testRender() {
+    var box = $('#testScript');
+    var rep = $('#testReport');
+    var cnt = $('#testCount');
+    var stt = $('#testState');
+    if (!box) return;
+    var rows = testRows();
+    var ok = rows.filter(function (r) { return r.status !== 'missing'; }).length;
+    if (cnt) cnt.textContent = ok + ' / ' + TEST_SCRIPT.length;
+    if (stt) {
+      stt.textContent = testRun.run ? '시험 중 · ' + micModeLabel(ses.micMode) : (testRun.report ? '리포트 있음 · ' + testRun.report.matched + '/' + testRun.report.expected : '대기');
+      stt.className = 'hint ' + (testRun.run ? 'live' : '');
+    }
+    box.innerHTML = rows.map(testRowHtml).join('');
+    if (testRun.report && !testRun.run) {
+      var r = testRun.report;
+      var checks = r.checks.map(function (c) {
+        var cls = c.verdict === '일치' ? 'ok' : /미확인|확인 필요/.test(c.verdict) ? 'warn' : 'bad';
+        return '<div class="tr-chk ' + cls + '"><span>' + esc(c.label) + '</span><em>' + esc(c.expected) + '</em><b>' + esc(c.actual) + '</b><i>' + esc(c.verdict) + '</i></div>';
+      }).join('');
+      rep.innerHTML =
+        '<div class="tr-head"><b>① 관제에 뜬 문장 ' + r.matched + ' / ' + r.expected + '</b><span>음성 로그 ' + r.stats.sttLogs + '건 · 전체 ' + r.stats.logsTotal + '건</span></div>' +
+        '<div class="tr-miss"><b>② 빠진 문장</b> ' + (r.missing.length ? r.missing.map(function (m) { return '<span class="tr-miss-item">#' + m.n + ' ' + esc(m.text) + '</span>'; }).join(' ') : '<span class="ok">없음</span>') + '</div>' +
+        '<div class="tr-checks"><b>③ 숫자·부정 표현</b>' + checks + '</div>' +
+        '<div class="tr-rec"><b>④ 녹음</b> ' + esc(r.rec.note) + (r.rec.exists ? ' · ' + r.rec.seconds + '초 · ' + r.rec.kb + 'KB · 재생 ' + (r.rec.playable ? '가능' : '불가') : '') + '</div>' +
+        '<div class="tr-stage">발화 ' + r.stats.speech + ' · 확정 ' + r.stats.finals + ' · 재시작 ' + r.stats.restarts + (r.stats.avgGap != null ? ' (평균 ' + r.stats.avgGap + 'ms / 최대 ' + r.stats.maxGap + 'ms)' : '') + ' · 관제 도착 ' + r.stats.acks + (r.stats.avgAck != null ? ' (평균 ' + r.stats.avgAck + 'ms)' : '') + ' · 끊김 의심 ' + r.stats.gapSuspects + '</div>';
+    } else {
+      rep.innerHTML = '';
+    }
+  }
+
+  function testStart() {
+    if (testRun.run) return;
+    testRun.run = true;
+    testRun.startedAt = Date.now();
+    testRun.endedAt = 0;
+    testRun.mode = ses.micMode;
+    testRun.logs = [];
+    testRun.manual = {};
+    testRun.report = null;
+    testRun.baseline = {
+      logs: S.logs.length, finals: diagStat.finals, speech: diagStat.speech,
+      restarts: diagStat.restarts.length, acks: diagStat.acks.length,
+      drops: diagStat.drops, gapSuspects: diagStat.gapSuspects
+    };
+    diagAdd('시험 시작', '10문장 · ' + micModeLabel(ses.micMode));
+    var panel = $('#testPanel'); if (panel) panel.open = true;
+    if (!ses.active) startSession();
+    testRender();
+    toast('10문장 시험을 시작했습니다 — 대본을 읽어 주세요');
+  }
+
+  function testStop() {
+    if (!testRun.run) { toast('진행 중인 시험이 없습니다'); return; }
+    testRun.run = false;
+    testRun.endedAt = Date.now();
+    if (stt.interim) sttCommitInterim('stop');
+    testRun.report = testCompute();
+    diagAdd('시험 종료', testRun.report.matched + '/' + testRun.report.expected + ' · 빠진 ' + testRun.report.missing.length);
+    testRender();
+    toast('시험 리포트를 만들었습니다 — ' + testRun.report.matched + '/' + testRun.report.expected);
+  }
+
+  function testCopy() {
+    var r = testRun.report || testCompute();
+    if (!testRun.startedAt) { toast('먼저 시험을 시작하세요'); return; }
+    copyText(testReportText(r), '시험 리포트를 복사했습니다');
+  }
+
+  function testToggleManual(n, on) {
+    testRun.manual[n] = !!on;
+    if (testRun.report && !testRun.run) testRun.report = testCompute();
+    testRender();
+  }
+
   /* ============================================================ 설정/방 */
   function setRoom(room) {
     room = String(room || '').replace(/\D/g, '').slice(0, 4);
@@ -3073,6 +3731,9 @@
     }
     refreshTriage();
     renderReports();
+    renderStage();
+    renderCtrlStage();
+    testRender();
   }
 
   function bindUi() {
@@ -3408,6 +4069,47 @@
       if (document.visibilityState === 'visible' && !subscribed) connect();
       if (document.visibilityState === 'visible' && S.mode === 'control') send('request-state', {});
     });
+
+    bindV212();
+  }
+
+  /* v2.12 UI — 진단 로그 · 10문장 시험 · 관제 단계 */
+  function bindV212() {
+    var dc = $('#diagCopy'); if (dc) dc.addEventListener('click', diagCopy);
+    var dd = $('#diagDownload'); if (dd) dd.addEventListener('click', diagDownload);
+    var dcl = $('#diagClear'); if (dcl) dcl.addEventListener('click', function () {
+      diagLog = [];
+      diagStat.restarts = []; diagStat.acks = []; diagStat.lastGap = null;
+      diagStat.finals = 0; diagStat.interims = 0; diagStat.speech = 0; diagStat.drops = 0; diagStat.gapSuspects = 0;
+      diagRenderAll();
+      renderStage();
+      toast('진단 로그를 비웠습니다');
+    });
+    var ts = $('#testStart'); if (ts) ts.addEventListener('click', testStart);
+    var te = $('#testStop'); if (te) te.addEventListener('click', testStop);
+    var tc = $('#testCopy'); if (tc) tc.addEventListener('click', testCopy);
+    var tj = $('#testJson'); if (tj) tj.addEventListener('click', testDownload);
+    var box = $('#testScript');
+    if (box) box.addEventListener('change', function (e) {
+      var cb = e.target.closest('input[data-test-manual]');
+      if (!cb) return;
+      testToggleManual(Number(cb.getAttribute('data-test-manual')), cb.checked);
+    });
+  }
+
+  function testDownload() {
+    if (!testRun.startedAt) { toast('먼저 시험을 시작하세요'); return; }
+    var r = testRun.report || testCompute();
+    try {
+      var blob = new Blob([JSON.stringify({ text: testReportText(r), data: testExport() }, null, 2)], { type: 'application/json' });
+      var url = URL.createObjectURL(blob);
+      var a = document.createElement('a');
+      a.href = url;
+      a.download = 'ems-test-' + r.mode + '-' + new Date().toISOString().slice(0, 19).replace(/[:T]/g, '') + '.json';
+      document.body.appendChild(a); a.click(); document.body.removeChild(a);
+      setTimeout(function () { URL.revokeObjectURL(url); }, 4000);
+      toast('시험 리포트 JSON을 저장했습니다');
+    } catch (e) { toast('JSON 저장 실패 — 복사 버튼을 쓰세요'); }
   }
 
   /* ============================================================ PWA */
@@ -3506,6 +4208,9 @@
         last.textContent = d < 1 ? '방금' : d < 60 ? d + '초 전' : Math.floor(d / 60) + '분 전';
       }
     }
+    /* 음성/글자 단계의 ‘n초 전’ 표시 갱신 */
+    if (S.mode === 'tablet' && ses.active) renderStage();
+    if (S.mode === 'control' && S.remoteStage) renderCtrlStage();
   }
 
   /* ============================================================ 시험 하네스 */
@@ -3535,6 +4240,39 @@
       restartStt: restartStt,
       continueSttOnly: continueSttOnly,
       sttTrace: function () { return trace.slice(-80); },
+      /* [v2.12] 단계·진단·10문장 시험 훅 (원격 브라우저 모의 검증용) */
+      stage: function () {
+        return {
+          micMode: ses.micMode, stt: ses.sttState, text: stt.stage, stageText: stt.stageText,
+          interim: stt.interim, audio: stt.audioOn, sound: stt.soundOn, speech: stt.speechOn,
+          audioAt: stt.audioAt, soundAt: stt.soundAt, speechAt: stt.speechAt,
+          finals: diagStat.finals, interims: diagStat.interims, drops: diagStat.drops,
+          restarts: diagStat.restarts.length, lastGap: diagStat.lastGap, acks: diagStat.acks.length
+        };
+      },
+      voiceEvent: function (kind) { voiceEvent(kind || 'speech.start'); return window.__emsTest.stage(); },
+      diag: function () { return diagLog.slice(-120); },
+      diagExport: diagExport,
+      diagClear: function () { diagLog = []; diagStat.restarts = []; diagStat.acks = []; diagStat.lastGap = null; diagRenderAll(); },
+      testStart: testStart,
+      testStop: testStop,
+      testReport: function () { return testRun.report || (testRun.startedAt ? testCompute() : null); },
+      testText: function () { return testReportText(testRun.report || testCompute()); },
+      testRows: testRows,
+      testManual: testToggleManual,
+      testFeedAll: async function (gap) {
+        for (var i = 0; i < TEST_SCRIPT.length; i++) {
+          var t = TEST_SCRIPT[i];
+          var line = t.text;
+          /* 하네스는 대본 문장을 그대로 넣어 자동 대조 경로를 확인한다 */
+          enqueueUtterance(line, { source: 'stt' });
+          await new Promise(function (r) { setTimeout(r, gap || 60); });
+        }
+        await new Promise(function (r) { setTimeout(r, 400); });
+        return testRows();
+      },
+      /* 관제 화면에서 control-ack를 보내는 경로를 모의 확인할 때 */
+      ackLog: function (id, ts) { handleEvent('control-ack', { id: id, ts: ts || Date.now(), rxAt: Date.now(), kind: 'log' }); return diagStat.acks.length; },
       logs: function () {
         return S.logs.map(function (l) { return { id: l.id, speaker: l.speaker, type: l.type, text: l.text, fixed: !!l.speakerFixed }; });
       },
@@ -3581,6 +4319,10 @@
     refreshTriage();
     renderReports();
     renderSessionStates();
+    renderStage();
+    renderCtrlStage();
+    diagRenderAll();
+    testRender();
     updateAiUi();
     setConn('connecting');
     initRealtime();
