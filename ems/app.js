@@ -7,7 +7,7 @@
    ===================================================================== */
 (function () {
   'use strict';
-  window.__emsBuild = 'v2.1-2026-12-02';
+  window.__emsBuild = 'v2.2-2026-12-02';
 
   var CFG = window.EMS_CONFIG || {};
   var $ = function (s, r) { return (r || document).querySelector(s); };
@@ -1766,7 +1766,14 @@
     var el = $('#ctrlRec');
     if (!el) return;
     var r = S.rec || { state: 'idle', seconds: 0 };
-    if (r.state === 'recording') { el.textContent = '녹음 중 ' + fmtDur(r.seconds || 0); el.className = 'rec-live'; }
+    var remote = (S.mode === 'control' && S.remoteSession) ? S.remoteSession : null;
+    if (remote) {
+      if (remote.rec === 'recording') { el.textContent = '녹음 중 ' + fmtDur(remote.seconds || 0); el.className = 'rec-live'; }
+      else if (remote.rec === 'error') { el.textContent = '녹음 실패'; el.className = 'rec-live'; }
+      else if (remote.active) { el.textContent = '문진 중'; el.className = ''; }
+      else if (r.state === 'done') { el.textContent = '완료 · ' + (r.seconds || 0) + '초'; el.className = 'ok'; }
+      else { el.textContent = '대기'; el.className = ''; }
+    } else if (r.state === 'recording') { el.textContent = '녹음 중 ' + fmtDur(r.seconds || 0); el.className = 'rec-live'; }
     else if (r.state === 'done') { el.textContent = '완료 · ' + (r.seconds || 0) + '초'; el.className = 'ok'; }
     else { el.textContent = '대기'; el.className = ''; }
     var st = $('#ctrlStt');
@@ -1946,7 +1953,15 @@
       else note.textContent = '‘문진 시작’을 누르면 녹음과 한국어 음성인식이 동시에 시작됩니다. 30초 제한 없이 ‘문진 종료’까지 이어집니다.';
     }
     updateRecUi();
+    if (S.mode === 'tablet') {
+      clearTimeout(sessionSendTimer);
+      sessionSendTimer = setTimeout(function () {
+        if (subscribed) send('session', { session: sessionPublic() });
+      }, 300);
+    }
   }
+
+  var sessionSendTimer = null;
 
   function renderRemoteSession() {
     if (S.mode !== 'control') return;
