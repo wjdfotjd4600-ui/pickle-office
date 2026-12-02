@@ -2373,7 +2373,10 @@
   }
 
   function sttFail(reason, fatal) {
-    if (ses.micMode === 'both' && ses.active && String(reason).indexOf('문자 변환 우선으로 계속') < 0) {
+    /* 동시 모드에서 ‘마이크 점유’ 성격의 실패일 때만 녹음을 정리하라는 안내를 덧붙인다.
+       권한 차단처럼 녹음과 무관한 실패에까지 점유 문구를 붙이면 현장이 혼동한다. */
+    var contention = /audio-capture|다른 기능|점유|12초 동안|시작되지 않습니다/.test(reason);
+    if (ses.micMode === 'both' && ses.active && contention && String(reason).indexOf('문자 변환 우선으로 계속') < 0) {
       reason = reason + ' — 녹음이 마이크를 점유하고 있습니다. ‘문자 변환 우선으로 계속’을 누르면 녹음만 정리하고 문진은 그대로 이어집니다.';
     }
     traceEvent('stt.fail', reason);
