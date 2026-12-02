@@ -17,7 +17,7 @@
 <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png">
 <link rel="icon" type="image/png" sizes="64x64" href="./icons/favicon-64.png">
 
-<link rel="stylesheet" href="styles.css?v=24">
+<link rel="stylesheet" href="styles.css?v=25">
 <script>
   /* v2.12 — 콘솔 오류 수집(진단 리포트에 포함) */
   window.__errs = window.__errs || [];
@@ -229,7 +229,7 @@
 
           <div class="log-wrap">
             <div class="log-head">
-              <span>문진 로그 <b id="tabletLogCount">0</b> <small class="hint">화자·유형은 자동 판별 · 화자 배지를 한 번 누르면 대원/환자/화자 미확인으로 바로 정정</small></span>
+              <span>문진 로그 <b id="tabletLogCount">0</b> <small class="hint">화자·유형은 자동 판별 · 화자 배지를 누르면 대원/환자로 정정 · <b>임시 인식</b>은 대원이 [확정]을 누르기 전까지 카드·보고 초안에 반영되지 않습니다</small></span>
               <button class="btn btn-tiny" id="logClear" type="button">비우기</button>
             </div>
             <div class="log" id="tabletLog">
@@ -693,6 +693,6 @@ window.addEventListener('unhandledrejection', function (e) { window.__errs.push(
 </script>
 <script src="vendor/qrcode.js"></script>
 <script src="config.js"></script>
-<script src="app.js?v=24"></script>
+<script src="app.js?v=25"></script>
 </body>
 </html>

@@ -7,7 +7,7 @@
    ===================================================================== */
 (function () {
   'use strict';
-  window.__emsBuild = 'v2.12-2026-12-02';
+  window.__emsBuild = 'v2.13-2026-12-02';
 
   var CFG = window.EMS_CONFIG || {};
   var $ = function (s, r) { return (r || document).querySelector(s); };
@@ -498,7 +498,8 @@
   }
 
   function lastLogEntry() {
-    for (var i = S.logs.length - 1; i >= 0; i--) if (S.logs[i] && S.logs[i].speaker !== '시스템') return S.logs[i];
+    /* [v2.13] ‘임시 인식’(미확정) 줄은 문맥으로 쓰지 않는다 — 잘린 문장이 다음 판정을 흔들지 않게 */
+    for (var i = S.logs.length - 1; i >= 0; i--) if (S.logs[i] && S.logs[i].speaker !== '시스템' && !S.logs[i].tentative) return S.logs[i];
     return null;
   }
 
@@ -593,7 +594,7 @@
   }
 
   function buildAiMessages(text) {
-    var recent = S.logs.slice(-10).map(function (l) { return '[' + l.speaker + '/' + (l.type || '발화') + '] ' + l.text; }).join('\n');
+    var recent = S.logs.filter(function (l) { return !l.tentative; }).slice(-10).map(function (l) { return '[' + l.speaker + '/' + (l.type || '발화') + '] ' + l.text; }).join('\n');
     var system = [
       '너는 119 구급대의 문진 기록 보조다. 환자와 대원의 발화를 구분하고, 환자카드에 반영할 사실만 추출한다.',
       '규칙:',
@@ -1714,21 +1715,61 @@
 
   function logLineHtml(l) {
     var sys = l.speaker === '시스템';
+    var tent = !!l.tentative;
     var cls = sys ? 'sys' : l.speaker === '대원' ? 'crew' : l.speaker === '환자' ? 'patient' : 'unknown';
-    return '<div class="line ' + cls + (l.type === '정정' ? ' correction' : '') + (l.speakerFixed ? ' fixed' : '') + '" data-log="' + esc(l.id) + '">' +
+    var typeBadge = tent
+      ? '<span class="ttype tent">임시 인식</span>'
+      : '<span class="ttype ' + (TYPE_CLASS[l.type] || 'e') + '">' + esc(l.type || '발화') + '</span>';
+    return '<div class="line ' + cls + (l.type === '정정' ? ' correction' : '') + (l.speakerFixed ? ' fixed' : '') + (tent ? ' tentative' : '') + '" data-log="' + esc(l.id) + '">' +
       (sys
         ? '<span class="who">시스템</span>'
-        : '<button type="button" class="who" data-flip="' + esc(l.id) + '" title="눌러서 화자 수정 (대원 / 환자 / 화자 미확인)' +
-          (l.speakerWhy && l.speakerWhy.length ? ' · 판정: ' + esc(l.speakerWhy.join(', ')) : '') + '">' + esc(spkLabel(l.speaker)) + '</button>') +
-      '<span class="ttype ' + (TYPE_CLASS[l.type] || 'e') + '">' + esc(l.type || '발화') + '</span>' +
+        : tent
+          ? '<span class="who tent-who" title="확정되지 않은 임시 문장 — 카드·보고 초안에 반영되지 않았습니다">미확정</span>'
+          : '<button type="button" class="who" data-flip="' + esc(l.id) + '" title="눌러서 화자 수정 (대원 / 환자 / 화자 미확인)' +
+            (l.speakerWhy && l.speakerWhy.length ? ' · 판정: ' + esc(l.speakerWhy.join(', ')) : '') + '">' + esc(spkLabel(l.speaker)) + '</button>') +
+      typeBadge +
       '<span class="txt">' + esc(l.text) + '</span>' +
-      '<span class="ack" data-ack="' + esc(l.id) + '">' + (l.ackAt ? '관제 ✓ ' + ((l.ackAt - l.ts) / 1000).toFixed(1) + 's' : '') + '</span>' +
+      (tent ? '<span class="tent-note">카드·보고 초안 미반영</span>' : '') +
+      '<span class="ack" data-ack="' + esc(l.id) + '">' + (l.ackAt ? '관제 ✓ ' + ((l.ackAt - (l.sentAt || l.ts)) / 1000).toFixed(1) + 's' : '') + '</span>' +
       '<span class="t">' + fmtTime(l.ts) + '</span>' +
-      (sys ? '' : '<div class="spk-pick" hidden><span class="spk-pick-k">화자 정정</span>' +
+      (tent && S.mode === 'tablet'
+        ? '<div class="tent-btns"><button type="button" class="tent-ok" data-tent="ok" data-log="' + esc(l.id) + '">확정</button>' +
+          '<button type="button" class="tent-del" data-tent="del" data-log="' + esc(l.id) + '">삭제</button></div>'
+        : '') +
+      (sys || tent ? '' : '<div class="spk-pick" hidden><span class="spk-pick-k">화자 정정</span>' +
         '<button type="button" data-setspk="대원">대원</button>' +
         '<button type="button" data-setspk="환자">환자</button>' +
         '<button type="button" data-setspk="미상">화자 미확인</button></div>') +
       '</div>';
+  }
+
+  /* [v2.13] 임시 인식 한 줄을 대원이 확정 — 그때서야 카드 분석·보고 초안에 반영된다 */
+  function confirmTentative(id) {
+    var l = null;
+    for (var i = 0; i < S.logs.length; i++) if (S.logs[i].id === id) { l = S.logs[i]; break; }
+    if (!l || !l.tentative) return;
+    l.tentative = false;
+    l.confirmedAt = Date.now();
+    l.confirmBy = '대원 확인';
+    l.type = '진술';
+    renderAllLogs();
+    diagAdd('임시 확정', '“' + l.text + '” — 대원이 확정 · 카드 분석 시작');
+    send('log-edit', { id: id, tentative: false, speaker: l.speaker, confirm: true });
+    enqueueUtterance(l.text, { ts: l.ts, id: l.id, source: 'stt', speechEndAt: l.speechEndTs || 0, confirmedInterim: true });
+    toast('임시 인식 문장을 확정했습니다 — 카드에 반영합니다');
+  }
+
+  /* [v2.13] 임시 인식 줄 삭제(확정된 문장은 삭제 버튼 없음 — 기록 보존) */
+  function deleteTentative(id) {
+    var l = null;
+    for (var i = 0; i < S.logs.length; i++) if (S.logs[i].id === id) { l = S.logs[i]; break; }
+    if (!l || !l.tentative) return;
+    S.logs = S.logs.filter(function (x) { return x.id !== id; });
+    renderAllLogs();
+    diagAdd('임시 삭제', '“' + l.text + '” — 대원이 삭제');
+    send('log-del', { id: id });
+    persist();
+    toast('임시 인식 문장을 지웠습니다');
   }
 
   function closePendingPicks() {
@@ -1794,7 +1835,7 @@
     var conv = { state: '', evidence: '', ts: 0 };
     var confirmed = null;
     S.logs.forEach(function (l) {
-      if (l.speaker === '시스템') return;
+      if (l.speaker === '시스템' || l.tentative) return;   /* [v2.13] 임시 인식은 의식 판정에 쓰지 않는다 */
       var a = assessConsciousness(l.text, l.speaker, l.type, { last: null });
       if (!a) return;
       if (a.state === 'confirmed') { confirmed = a; conv = { state: '', evidence: '', ts: 0 }; }
@@ -1837,7 +1878,14 @@
     if (S.logs.length > 400) S.logs.shift();
     appendLogEl(entry);
     testOnLog(entry);
-    if (opts.broadcast) send('log', { id: entry.id, speaker: entry.speaker, type: entry.type, text: entry.text, ts: entry.ts, source: entry.source });
+    if (opts.broadcast) {
+      entry.sentAt = Date.now();   /* [v2.13] 지연 ①(관제 수신 지연)의 기준 — 전송 시점 */
+      send('log', {
+        id: entry.id, speaker: entry.speaker, type: entry.type, text: entry.text, ts: entry.ts,
+        source: entry.source, sentAt: entry.sentAt, tentative: entry.tentative ? 1 : 0,
+        speechEndTs: entry.speechEndTs || 0
+      });
+    }
     persist();
     if (S.mode === 'control') { $('#ctrlLast').textContent = fmtTime(Date.now()); S.lastRx = Date.now(); }
   }
@@ -1870,14 +1918,20 @@
 
   function enqueueUtterance(text, meta) {
     text = String(text || '').trim();
-    if (!text) return;
-    analyzeQueue = analyzeQueue.then(function () { return processUtterance(text, meta || {}); }).catch(function (e) {
+    if (!text) return null;
+    /* [v2.13] 기록되는 발화마다 순번을 매긴다(같은 단답 판정용) */
+    utterSeq++;
+    var seq = utterSeq;
+    meta = meta || {};
+    if (meta.seq == null) meta.seq = seq;
+    analyzeQueue = analyzeQueue.then(function () { return processUtterance(text, meta); }).catch(function (e) {
       console.warn('[분석]', e);
       /* 키 미설정은 오류가 아니라 정상 동작(기본 규칙 모드)이다.
          실제로 이 발화를 반영하지 못했을 때만, 모드에 맞는 문구로 알린다. */
       if (S.ai.key) toast('문맥 분석 중 오류 — 이 발화는 규칙 모드로 기록했습니다');
       else toast('기본 규칙 모드로 기록 중 — 이 발화는 카드에 반영하지 못했습니다');
     });
+    return seq;
   }
 
   async function processUtterance(text, meta) {
@@ -1888,18 +1942,40 @@
     /* [v2.11] '미상'을 억지로 환자로 바꾸지 않는다 — 현장에서 1탭으로 교정한다. */
     if (!res.speaker) res.speaker = classifySpeaker(text, res.type, { last: last }).speaker;
     var id = meta.id || uid();
-    addLog({ id: id, speaker: res.speaker, type: res.type, text: text, ts: meta.ts || Date.now(), source: res.source, viaStt: meta.source === 'stt', speakerWhy: res.speakerWhy || null }, { broadcast: true });
+    var existing = null;
+    if (meta.id) {
+      for (var li = 0; li < S.logs.length; li++) if (S.logs[li].id === meta.id) { existing = S.logs[li]; break; }
+    }
+    if (existing) {
+      /* [v2.13] ‘임시 인식’을 대원이 확정한 경로 — 같은 줄을 갱신하고 카드 분석을 이어간다 */
+      existing.speaker = res.speaker;
+      existing.type = res.type;
+      existing.source = res.source;
+      existing.speakerWhy = res.speakerWhy || null;
+      existing.tentative = false;
+      existing.viaStt = true;
+      existing.confirmedAt = Date.now();
+      existing.confirmBy = '대원 확인';
+      renderAllLogs();
+      testOnLog(existing);
+    } else {
+      addLog({
+        id: id, speaker: res.speaker, type: res.type, text: text, ts: meta.ts || Date.now(),
+        source: res.source, viaStt: meta.source === 'stt', speakerWhy: res.speakerWhy || null,
+        speechEndTs: meta.speechEndAt || 0
+      }, { broadcast: true });
+    }
     var changed = applyAnalysis(res, text);
     if (changed) {
       refreshTriage();
-      broadcastCard();
+      broadcastCard(id);
       renderTabletCard(changed);
       renderControlCard(changed);
       if (meta.provisional) toast('주기 분석으로 카드를 갱신했습니다');
     } else {
       renderTabletCard([]);
       renderControlCard([]);
-      if (res.recheck.length) { renderRecheck(); broadcastCard(); }
+      if (res.recheck.length) { renderRecheck(); broadcastCard(id); }
     }
     persist();
   }
@@ -1960,7 +2036,7 @@
     setConn('connecting');
     var name = (CFG.channelPrefix || 'ems-demo-') + S.room;
     channel = sb.channel(name, { config: { broadcast: { self: false, ack: false } } });
-    ['log', 'live', 'card', 'rec', 'ping', 'pong', 'request-state', 'state', 'clear', 'hello', 'manual', 'log-edit', 'session', 'stage', 'control-ack'].forEach(function (ev) {
+    ['log', 'live', 'card', 'rec', 'ping', 'pong', 'request-state', 'state', 'clear', 'hello', 'manual', 'log-edit', 'log-del', 'session', 'stage', 'control-ack'].forEach(function (ev) {
       channel.on('broadcast', { event: ev }, function (msg) { handleEvent(ev, (msg && msg.payload) || {}); });
     });
     channel.subscribe(function (status) {
@@ -2007,7 +2083,10 @@
     var tail = S.logs.slice(-40);
     tail.forEach(function (l, i) {
       setTimeout(function () {
-        send('log', { id: l.id, speaker: l.speaker, type: l.type, text: l.text, ts: l.ts, source: l.source });
+        send('log', {
+          id: l.id, speaker: l.speaker, type: l.type, text: l.text, ts: l.ts, source: l.source,
+          sentAt: l.sentAt || l.ts, tentative: l.tentative ? 1 : 0, speechEndTs: l.speechEndTs || 0
+        });
       }, i * 30);
     });
   }
@@ -2037,6 +2116,8 @@
     if (ev === 'hello') { if (S.mode === 'control') send('request-state', {}); return; }
     if (ev === 'state') { applyRemoteState(p); return; }
     if (ev === 'card') {
+      /* [v2.13] 관제가 카드를 실제로 받은 시각을 돌려준다 — 지연 ②(발언 종료→관제 반영) */
+      if (S.mode === 'control') send('control-ack', { id: '', kind: 'card', src: p.src || '', ts: p.ts, rxAt: Date.now() });
       applyRemoteState(p);
       var lc = $('#ctrlCardUpdated'); if (lc) lc.textContent = '업데이트 ' + fmtTime(Date.now());
       return;
@@ -2047,27 +2128,41 @@
       /* [v2.12] 관제가 실제로 받은 시각을 태블릿에 돌려준다 — ‘관제 도착’ 단계 추적.
          이미 화면에 있는 문장이 다시 와도 ack 는 보낸다(태블릿이 ack 를 놓쳤을 때 복구). */
       if (S.mode === 'control') {
-        send('control-ack', { id: p.id, kind: 'log', ts: p.ts, rxAt: Date.now() });
-        S.rxLog = { id: p.id, at: Date.now(), ts: p.ts, text: p.text };
+        send('control-ack', { id: p.id, kind: 'log', ts: p.ts, sentAt: p.sentAt || 0, rxAt: Date.now() });
+        S.rxLog = { id: p.id, at: Date.now(), ts: p.sentAt || p.ts, text: p.text };
         renderCtrlStage();
       }
       if (S.seen[p.id]) return;
-      addLog({ id: p.id || uid(), speaker: p.speaker || '환자', type: p.type || '진술', text: p.text, ts: p.ts, source: p.source }, { broadcast: false });
+      addLog({
+        id: p.id || uid(), speaker: p.speaker || '환자', type: p.type || '진술', text: p.text, ts: p.ts,
+        source: p.source, tentative: !!p.tentative, sentAt: p.sentAt || 0, speechEndTs: p.speechEndTs || 0
+      }, { broadcast: false });
       return;
     }
     if (ev === 'control-ack') {
       if (S.mode !== 'tablet') return;
+      var rx = Number(p.rxAt) || Date.now();
+      if (p.kind === 'card') {
+        var srcL = p.src ? S.logs.filter(function (x) { return x.id === p.src; })[0] : null;
+        if (srcL) { srcL.cardAckAt = rx; recordStage2Latency(srcL, rx); }
+        return;
+      }
       var tgt = null;
       for (var li = 0; li < S.logs.length; li++) if (S.logs[li].id === p.id) { tgt = S.logs[li]; break; }
-      var rx = Number(p.rxAt) || Date.now();
       if (tgt) { tgt.ackAt = rx; }
-      var lat = Math.max(0, rx - (Number(p.ts) || rx));
+      /* [v2.13] 지연 ① — 확정(전송) 시점 → 관제 PC 수신 */
+      var lat = Math.max(0, rx - (Number(p.sentAt) || (tgt && tgt.sentAt) || Number(p.ts) || rx));
       diagStat.acks.push(lat);
       if (diagStat.acks.length > 200) diagStat.acks.shift();
-      diagAdd('관제 도착', (p.kind === 'log' ? '문진로그' : '카드') + ' ' + lat + 'ms · “' + String((tgt && tgt.text) || '').slice(0, 40) + '”', { latency: lat });
+      diagAdd('관제 도착', '문진로그 ' + lat + 'ms · “' + String((tgt && tgt.text) || '').slice(0, 40) + '”', { latency: lat });
       $$('[data-ack]').forEach(function (el) {
         if (el.getAttribute('data-ack') === p.id) el.textContent = '관제 ✓ ' + (lat / 1000).toFixed(1) + 's';
       });
+      /* 지연 ② — 카드 ack가 300ms 안에 오지 않으면(카드 바뀜 없음) 로그 도착 시각으로 계산 */
+      if (tgt) {
+        var waitAt = rx;
+        setTimeout(function () { if (!tgt.cardAckAt) recordStage2Latency(tgt, waitAt); }, 300);
+      }
       diagRefreshSummary();
       renderStage();
       return;
@@ -2081,14 +2176,21 @@
     if (ev === 'log-edit') {
       var l = S.logs.filter(function (x) { return x.id === p.id; })[0];
       if (l) {
-        l.speaker = p.speaker;
-        l.speakerFixed = true;
+        if (p.tentative === false) { l.tentative = false; l.confirmBy = '대원 확인'; l.confirmedAt = l.confirmedAt || Date.now(); }
+        if (p.speaker) { l.speaker = p.speaker; if (!l.tentative) l.speakerFixed = true; }
         renderAllLogs();
-        recomputeDialog();
-        renderTabletCard(['avpu']);
-        renderControlCard(['avpu']);
-        refreshTriage();
+        if (!l.tentative) {
+          recomputeDialog();
+          renderTabletCard(['avpu']);
+          renderControlCard(['avpu']);
+          refreshTriage();
+        }
       }
+      return;
+    }
+    if (ev === 'log-del') {
+      S.logs = S.logs.filter(function (x) { return x.id !== p.id; });
+      renderAllLogs();
       return;
     }
     if (ev === 'live') { showLive(p.speaker, p.text); return; }
@@ -2143,14 +2245,17 @@
     return changed;
   }
 
-  var broadcastTimer = null;
-  function broadcastCard() {
+  var broadcastTimer = null, cardSrcId = '';
+  function broadcastCard(srcLogId) {
+    if (srcLogId) cardSrcId = srcLogId;
     clearTimeout(broadcastTimer);
     broadcastTimer = setTimeout(function () {
+      var src = cardSrcId;
+      cardSrcId = '';
       var ok = send('card', {
         card: S.card, ts: S.cardUpdated || Date.now(),
         history: S.history.slice(-40), recheck: S.recheck,
-        manualLevel: S.manualLevel, triage: S.triage
+        manualLevel: S.manualLevel, triage: S.triage, src: src
       });
       var sent = $('#cardSent');
       if (sent) sent.textContent = ok ? '관제로 전송 ' + fmtTime(Date.now()) : '연결 대기 중';
@@ -2178,7 +2283,8 @@
   var DIAG_MAX = 700;
   var diagStat = {
     sessionAt: 0, speech: 0, sound: 0, audio: 0, interims: 0, finals: 0, flushes: 0, drops: 0,
-    ends: 0, restarts: [], acks: [], lastEndAt: 0, lastSpeechAt: 0,
+    ends: 0, restarts: [], acks: [], acks2: [], tentatives: 0, shortKept: 0,
+    lastEndAt: 0, lastSpeechAt: 0,
     pendingSpeechAt: 0, gapSuspects: 0, lastGap: null
   };
   var diagRenderTimer = null;
@@ -2206,6 +2312,18 @@
     return e;
   }
 
+  /* [v2.13] 지연 ② — 발언 종료(speechend) → 관제 PC 카드/로그 반영. 한 문장당 한 번만 기록한다. */
+  function recordStage2Latency(logEntry, at) {
+    if (!logEntry || logEntry.stage2At) return;
+    logEntry.stage2At = at;
+    var base = logEntry.speechEndTs || logEntry.ts || at;
+    var ms = Math.max(0, at - base);
+    diagStat.acks2.push(ms);
+    if (diagStat.acks2.length > 200) diagStat.acks2.shift();
+    diagAdd('발언→관제 반영', '발언 종료 → 카드·로그 ' + ms + 'ms · “' + String(logEntry.text || '').slice(0, 40) + '”', { stage2: ms });
+    diagRefreshSummary();
+  }
+
   function diagAppend(e) {
     var list = $('#diagList');
     if (!list) return;
@@ -2227,6 +2345,9 @@
     var max = g.length ? Math.max.apply(null, g) : null;
     var ack = diagStat.acks;
     var aAvg = ack.length ? Math.round(ack.reduce(function (a, b) { return a + b; }, 0) / ack.length) : null;
+    var ack2 = diagStat.acks2;
+    var bAvg = ack2.length ? Math.round(ack2.reduce(function (a, b) { return a + b; }, 0) / ack2.length) : null;
+    var bMax = ack2.length ? Math.max.apply(null, ack2) : null;
     if (last) last.textContent = diagStat.lastGap == null ? '—' : diagStat.lastGap + 'ms';
     if (!box) return;
     var bits = [];
@@ -2234,9 +2355,13 @@
     bits.push('<span>임시 <b>' + diagStat.interims + '</b></span>');
     bits.push('<span>확정 <b>' + diagStat.finals + '</b></span>');
     bits.push('<span>재시작 <b>' + g.length + '</b>회' + (avg != null ? ' (평균 <b>' + avg + 'ms</b> / 최대 ' + max + 'ms)' : '') + '</span>');
-    bits.push('<span>관제 도착 <b>' + ack.length + '</b>' + (aAvg != null ? ' (평균 <b>' + aAvg + 'ms</b>)' : '') + '</span>');
+    /* [v2.13] 지연 2종을 따로 보여 준다 */
+    bits.push('<span class="lat1">① 관제 수신 지연 <b>' + ack.length + '</b>건' + (aAvg != null ? ' (평균 <b>' + aAvg + 'ms</b>)' : '') + '</span>');
+    bits.push('<span class="lat2">② 발언 종료→관제 반영 <b>' + ack2.length + '</b>건' + (bAvg != null ? ' (평균 <b>' + bAvg + 'ms</b> / 최대 ' + bMax + 'ms)' : '') + '</span>');
+    if (diagStat.tentatives) bits.push('<span>임시 인식 보존 <b>' + diagStat.tentatives + '</b></span>');
     if (diagStat.gapSuspects) bits.push('<span class="warn">끊김 의심 <b>' + diagStat.gapSuspects + '</b></span>');
     if (diagStat.drops) bits.push('<span>중복/공백 제거 ' + diagStat.drops + '</span>');
+    if (diagStat.shortKept) bits.push('<span>단답 보존 <b>' + diagStat.shortKept + '</b></span>');
     box.innerHTML = bits.join('');
   }
 
@@ -2264,15 +2389,21 @@
         maxRestartGapMs: g.length ? Math.max.apply(null, g) : null,
         ackCount: diagStat.acks.length,
         avgAckMs: diagStat.acks.length ? Math.round(diagStat.acks.reduce(function (a, b) { return a + b; }, 0) / diagStat.acks.length) : null,
+        stage2Count: diagStat.acks2.length,
+        avgStage2Ms: diagStat.acks2.length ? Math.round(diagStat.acks2.reduce(function (a, b) { return a + b; }, 0) / diagStat.acks2.length) : null,
+        maxStage2Ms: diagStat.acks2.length ? Math.max.apply(null, diagStat.acks2) : null,
+        tentatives: diagStat.tentatives, shortKept: diagStat.shortKept,
         gapSuspects: diagStat.gapSuspects
       },
       entries: diagLog.map(function (e) {
         var o = { t: new Date(e.t).toISOString(), ms: e.t, ev: e.ev, detail: e.detail };
         if (e.gap != null) o.gapMs = e.gap;
         if (e.latency != null) o.latencyMs = e.latency;
+        if (e.stage2 != null) o.stage2Ms = e.stage2;
+        if (e.tentative) o.tentative = 1;
         return o;
       }),
-      logs: S.logs.slice(-120).map(function (l) { return { ts: l.ts, speaker: l.speaker, type: l.type, text: l.text, source: l.source, ackAt: l.ackAt || null }; }),
+      logs: S.logs.slice(-120).map(function (l) { return { ts: l.ts, speaker: l.speaker, type: l.type, text: l.text, source: l.source, tentative: !!l.tentative, ackAt: l.ackAt || null, cardAckAt: l.cardAckAt || null, speechEndTs: l.speechEndTs || null }; }),
       test: testExport(),
       errors: (window.__errs || []).slice(-30)
     };
@@ -2679,28 +2810,56 @@
 
   /* 확정 문장을 문진로그로 — 같은 문장이 반복 보고되는 기기(안드로이드 누적형 결과)를 걸러 낸다 */
   var COMMIT_HOW = { final: '확정(isFinal)', flush: '중간확정(1.5초 무변화)', speechend: '발화 끝 확정', end: '인식기 종료 시 확정', next: '다음 발화 전 확정', stop: '문진 종료 시 확정' };
-  function sttCommit(text, how) {
-    var t = String(text || '').replace(/\s+/g, ' ').trim();
-    if (!t) return;
-    var n = norm(t);
-    if (!n) return;
-    var now = Date.now();
+
+  /* [v2.13] 같은 단답이 ‘새 질문 뒤의 정당한 두 번째 답’인지 구분하기 위한 발화 순번.
+     sttCommit·직접 입력·Whisper 등 문진로그에 남는 발화마다 1씩 오른다. */
+  var utterSeq = 0;
+
+  /* 문장 종료 기준 시각 — 지연 ②(발언 종료 → 관제 반영)의 출발점 */
+  function speechEndBase(now) {
+    return (stt.speechEndAt && now - stt.speechEndAt < 6000) ? stt.speechEndAt : now;
+  }
+
+  /* 중복 판정 — 직전 같은 단답 뒤에 새 질문·다른 발화가 기록됐으면 버리지 않는다(v2.13) */
+  function sttDedupeCheck(t, n, now) {
     for (var i = 0; i < stt.recent.length; i++) {
       var p = stt.recent[i];
       /* 짧은 답변(‘네’·‘아니요’)은 15초 동안 같은 문장을 버리면 정당한 두 번째 답까지 사라진다.
          짧은 문장은 3초만 중복으로 본다. */
       var win = p.n.length <= 3 ? 3000 : 15000;
       if (now - p.at > win) continue;
-      if (p.n === n) { diagStat.drops++; diagAdd('중복 제거', '“' + t + '” — ' + ((now - p.at) / 1000).toFixed(1) + '초 전 같은 문장'); return; }
+      if (p.n === n) {
+        var between = (p.seq == null) ? 0 : (utterSeq - p.seq);
+        if (between <= 0) {
+          return { drop: true, detail: '“' + t + '” — ' + ((now - p.at) / 1000).toFixed(1) + '초 전 같은 문장' };
+        }
+        return {
+          drop: false, keptAsNew: true,
+          detail: '“' + t + '” — 3초 이내지만 사이에 새 발화 ' + between + '건 · 별도 답변으로 보존'
+        };
+      }
       if (now - p.at < 6000 && p.n.length > 3 && n.indexOf(p.n) === 0 && n.length - p.n.length < 8) {
-        diagStat.drops++; diagAdd('중복 제거', '“' + t + '” — 앞 문장의 누적 결과'); return;
+        return { drop: true, detail: '“' + t + '” — 앞 문장의 누적 결과' };
       }
     }
-    stt.recent.push({ n: n, at: now });
+    return { drop: false };
+  }
+
+  function sttCommit(text, how) {
+    var t = String(text || '').replace(/\s+/g, ' ').trim();
+    if (!t) return;
+    var n = norm(t);
+    if (!n) return;
+    var now = Date.now();
+    var d = sttDedupeCheck(t, n, now);
+    if (d.drop) { diagStat.drops++; diagAdd('중복 제거', d.detail); return; }
+    if (d.keptAsNew) { diagStat.shortKept = (diagStat.shortKept || 0) + 1; diagAdd('단답 보존', d.detail); }
+    var speakEnd = speechEndBase(now);
+    stt.recent.push({ n: n, at: now, seq: utterSeq + 1 });
     if (stt.recent.length > 12) stt.recent.shift();
     var id = uid();
     stt.pending = { id: id, text: t, at: now };
-    enqueueUtterance(t, { ts: now, source: 'stt', id: id, sttHow: how || 'final' });
+    enqueueUtterance(t, { ts: now, source: 'stt', id: id, sttHow: how || 'final', speechEndAt: speakEnd });
     stt.stageText = t;
     diagStat.finals++;
     if (/speechend|발화 끝/.test(COMMIT_HOW[how] || '')) diagStat.flushes++;
@@ -2711,13 +2870,54 @@
     sendStage(true);
   }
 
+  /* [v2.13] 확정되지 않은 임시 문장 — 로그에만 ‘임시 인식’으로 남긴다.
+     카드 분석 파이프라인(enqueueUtterance)을 태우지 않으므로 환자카드·Pre-KTAS·사내 보고 초안(메신저·0보)에
+     절대 자동 반영되지 않는다. 현장 대원이 로그에서 한 번 눌러 확정하거나 삭제한다. */
+  function sttCommitTentative(text, how) {
+    var t = String(text || '').replace(/\s+/g, ' ').trim();
+    if (!t) return null;
+    var n = norm(t);
+    if (!n) return null;
+    var now = Date.now();
+    var d = sttDedupeCheck(t, n, now);
+    if (d.drop) { diagStat.drops++; diagAdd('중복 제거', d.detail, { tentative: 1 }); return null; }
+    var speakEnd = speechEndBase(now);
+    utterSeq++;
+    stt.recent.push({ n: n, at: now, seq: utterSeq });
+    if (stt.recent.length > 12) stt.recent.shift();
+    var id = uid();
+    addLog({
+      id: id, speaker: '미상', type: '진술', text: t, ts: now, source: 'stt', viaStt: true,
+      tentative: true, interimHow: how || 'end', speechEndTs: speakEnd
+    }, { broadcast: true });
+    diagStat.tentatives++;
+    diagAdd('임시 보존', '“' + t + '” · ' + (COMMIT_HOW[how] || how || 'end') + ' → 카드·보고 초안 미반영(대원 확정 대기)');
+    setTextStage('interim', t);
+    sendStage(true);
+    showTentativeNote();
+    return id;
+  }
+
+  function tentativeCount() {
+    return S.logs.filter(function (l) { return l.tentative; }).length;
+  }
+
+  function showTentativeNote() {
+    var n = tentativeCount();
+    if (!n) return;
+    toast('임시 인식 ' + n + '건 — 카드·보고 초안에는 반영되지 않았습니다. 로그에서 [확정] 또는 [삭제]');
+  }
+
   function sttCommitInterim(how) {
     var t = stt.interim;
     stt.interim = ''; stt.interimAt = 0;
     ses.liveBuffer = '';
     showLive('', '');
-    if (t) sttCommit(t, how || 'flush');
-    else renderStage();
+    if (!t) { renderStage(); return; }
+    /* [v2.13] 인식기가 끝나는 순간(onend)·문진 종료 시점에 남은 문장은 확정이 아니다.
+       로그에는 ‘임시 인식’으로 보존하고, 카드·보고 초안에는 넣지 않는다. */
+    if (how === 'end' || how === 'stop') { sttCommitTentative(t, how); return; }
+    sttCommit(t, how || 'flush');
   }
 
   /* onresult 본체 — 시험 하네스에서도 같은 경로를 호출한다 */
@@ -3441,6 +3641,8 @@
   function testOnLog(entry) {
     if (!testRun.run || S.mode !== 'tablet') return;
     if (!entry || entry.speaker === '시스템' || !entry.viaStt) return;
+    /* [v2.13] 임시 인식(미확정)은 시험 리포트의 ‘맞은 문장’으로 세지 않는다 */
+    if (entry.tentative) return;
     testRun.logs.push({ id: entry.id, text: entry.text, ts: entry.ts, type: entry.type, speaker: entry.speaker });
     clearTimeout(testRenderTimer);
     testRenderTimer = setTimeout(function () { testRender(); }, 350);
@@ -3477,6 +3679,7 @@
     var b = testRun.baseline || {};
     var rest = diagStat.restarts.slice(b.restarts || 0);
     var acks = diagStat.acks.slice(b.acks || 0);
+    var acks2 = diagStat.acks2.slice(b.acks2 || 0);
     return {
       logsTotal: b.logs != null ? Math.max(0, S.logs.length - b.logs) : S.logs.length,
       sttLogs: testRun.logs.length,
@@ -3487,6 +3690,11 @@
       maxGap: rest.length ? Math.max.apply(null, rest) : null,
       acks: acks.length,
       avgAck: acks.length ? Math.round(acks.reduce(function (a, c) { return a + c; }, 0) / acks.length) : null,
+      /* [v2.13] 지연 ② — 발언 종료 → 관제 카드·로그 반영 */
+      acks2: acks2.length,
+      avgStage2: acks2.length ? Math.round(acks2.reduce(function (a, c) { return a + c; }, 0) / acks2.length) : null,
+      maxStage2: acks2.length ? Math.max.apply(null, acks2) : null,
+      tentatives: (diagStat.tentatives || 0) - (b.tentatives || 0),
       drops: diagStat.drops - (b.drops || 0),
       gapSuspects: diagStat.gapSuspects - (b.gapSuspects || 0)
     };
@@ -3542,7 +3750,7 @@
   function testReportText(r) {
     r = r || testCompute();
     var L = [];
-    L.push('[구급문진 v2.12 · 10문장 시험 리포트]');
+    L.push('[구급문진 v2.13 · 10문장 시험 리포트]');
     L.push('일시 ' + fmtTime(r.startedAt) + '~' + fmtTime(r.endedAt) + ' (' + r.elapsed + '초) · 모드 ' + r.modeLabel + (r.manualMode ? ' · 수동 대조' : ' · 자동 대조'));
     L.push('');
     L.push('① 관제에 뜬 문장: ' + r.matched + ' / ' + r.expected + '  (음성 문진로그 ' + r.stats.sttLogs + '건 / 전체 로그 ' + r.stats.logsTotal + '건)');
@@ -3551,8 +3759,10 @@
     r.checks.forEach(function (c) { L.push('   - ' + c.label + ': 기대 ' + c.expected + ' / 실제 ' + c.actual + ' → ' + c.verdict); });
     L.push('④ 녹음: ' + r.rec.note + (r.rec.exists ? ' (' + r.rec.seconds + '초, ' + r.rec.kb + 'KB, 재생 ' + (r.rec.playable ? '가능' : '불가') + ')' : ''));
     L.push('');
-    L.push('단계: 발화 ' + r.stats.speech + '회 · 확정 ' + r.stats.finals + ' · 재시작 ' + r.stats.restarts + '회' + (r.stats.avgGap != null ? ' (평균 ' + r.stats.avgGap + 'ms / 최대 ' + r.stats.maxGap + 'ms)' : '') + ' · 관제 도착 ' + r.stats.acks + '건' + (r.stats.avgAck != null ? ' (평균 ' + r.stats.avgAck + 'ms)' : ''));
-    L.push('끊김 의심 ' + r.stats.gapSuspects + ' · 중복/공백 제거 ' + r.stats.drops + ' · 콘솔 오류 ' + ((window.__errs || []).length) + '건');
+    L.push('단계: 발화 ' + r.stats.speech + '회 · 확정 ' + r.stats.finals + ' · 재시작 ' + r.stats.restarts + '회' + (r.stats.avgGap != null ? ' (평균 ' + r.stats.avgGap + 'ms / 최대 ' + r.stats.maxGap + 'ms)' : ''));
+    L.push('지연 ① 관제 수신(확정→관제 도착): ' + r.stats.acks + '건' + (r.stats.avgAck != null ? ' · 평균 ' + r.stats.avgAck + 'ms' : ''));
+    L.push('지연 ② 발언 종료→관제카드 반영: ' + r.stats.acks2 + '건' + (r.stats.avgStage2 != null ? ' · 평균 ' + r.stats.avgStage2 + 'ms / 최대 ' + r.stats.maxStage2 + 'ms' : ''));
+    L.push('임시 인식(미확정 보존) ' + r.stats.tentatives + '건 · 끊김 의심 ' + r.stats.gapSuspects + ' · 중복/공백 제거 ' + r.stats.drops + ' · 콘솔 오류 ' + ((window.__errs || []).length) + '건');
     return L.join('\n');
   }
 
@@ -3564,6 +3774,7 @@
       matched: r.matched, expected: r.expected, manualMode: r.manualMode,
       missing: r.missing.map(function (m) { return m.n + '. ' + m.text; }),
       checks: r.checks, stats: r.stats, rec: r.rec,
+      latency: { controlReceiveMs: r.stats.avgAck, speechEndToCardMs: r.stats.avgStage2, speechEndToCardMaxMs: r.stats.maxStage2, samples: { stage1: r.stats.acks, stage2: r.stats.acks2 } },
       rows: r.rows.map(function (x) { return { n: x.item.n, text: x.item.text, status: x.status, heard: x.hit ? x.hit.text : null, score: Math.round(x.score * 100) / 100 }; })
     };
   }
@@ -3605,7 +3816,12 @@
         '<div class="tr-miss"><b>② 빠진 문장</b> ' + (r.missing.length ? r.missing.map(function (m) { return '<span class="tr-miss-item">#' + m.n + ' ' + esc(m.text) + '</span>'; }).join(' ') : '<span class="ok">없음</span>') + '</div>' +
         '<div class="tr-checks"><b>③ 숫자·부정 표현</b>' + checks + '</div>' +
         '<div class="tr-rec"><b>④ 녹음</b> ' + esc(r.rec.note) + (r.rec.exists ? ' · ' + r.rec.seconds + '초 · ' + r.rec.kb + 'KB · 재생 ' + (r.rec.playable ? '가능' : '불가') : '') + '</div>' +
-        '<div class="tr-stage">발화 ' + r.stats.speech + ' · 확정 ' + r.stats.finals + ' · 재시작 ' + r.stats.restarts + (r.stats.avgGap != null ? ' (평균 ' + r.stats.avgGap + 'ms / 최대 ' + r.stats.maxGap + 'ms)' : '') + ' · 관제 도착 ' + r.stats.acks + (r.stats.avgAck != null ? ' (평균 ' + r.stats.avgAck + 'ms)' : '') + ' · 끊김 의심 ' + r.stats.gapSuspects + '</div>';
+        '<div class="tr-stage">발화 ' + r.stats.speech + ' · 확정 ' + r.stats.finals + ' · 재시작 ' + r.stats.restarts + (r.stats.avgGap != null ? ' (평균 ' + r.stats.avgGap + 'ms / 최대 ' + r.stats.maxGap + 'ms)' : '') + ' · 끊김 의심 ' + r.stats.gapSuspects + '</div>' +
+        '<div class="tr-lat">' +
+          '<span class="lat1">① <b>관제 수신 지연</b> ' + r.stats.acks + '건' + (r.stats.avgAck != null ? ' · 평균 <b>' + r.stats.avgAck + 'ms</b>' : ' · —') + '</span>' +
+          '<span class="lat2">② <b>발언 종료 → 관제카드 반영</b> ' + r.stats.acks2 + '건' + (r.stats.avgStage2 != null ? ' · 평균 <b>' + r.stats.avgStage2 + 'ms</b> / 최대 ' + r.stats.maxStage2 + 'ms' : ' · —') + '</span>' +
+          (r.stats.tentatives ? '<span class="tent">임시 인식 ' + r.stats.tentatives + '건</span>' : '') +
+        '</div>';
     } else {
       rep.innerHTML = '';
     }
@@ -3623,6 +3839,7 @@
     testRun.baseline = {
       logs: S.logs.length, finals: diagStat.finals, speech: diagStat.speech,
       restarts: diagStat.restarts.length, acks: diagStat.acks.length,
+      acks2: diagStat.acks2.length, tentatives: diagStat.tentatives || 0,
       drops: diagStat.drops, gapSuspects: diagStat.gapSuspects
     };
     diagAdd('시험 시작', '10문장 · ' + micModeLabel(ses.micMode));
@@ -3861,8 +4078,15 @@
 
     $('#logClear').addEventListener('click', function () { clearLogs(false); toast('로그를 비웠습니다'); });
 
-    // 로그 화자 수정
+    // 로그 화자 수정 · 임시 인식 확정/삭제
     document.addEventListener('click', function (e) {
+      var tb = e.target.closest('button[data-tent]');
+      if (tb) {
+        var tid = tb.getAttribute('data-log');
+        if (tb.getAttribute('data-tent') === 'ok') confirmTentative(tid);
+        else deleteTentative(tid);
+        return;
+      }
       var b = e.target.closest('button[data-flip]');
       if (b) { openLogSpeakerPick(b.getAttribute('data-flip')); return; }
       var pick = e.target.closest('button[data-setspk]');
@@ -3967,7 +4191,7 @@
 
     // 관제
     $('#ctrlCopyLog').addEventListener('click', function () {
-      var text = S.logs.map(function (l) { return '[' + fmtTime(l.ts) + '] ' + l.speaker + '/' + l.type + ': ' + l.text; }).join('\n');
+      var text = S.logs.map(function (l) { return '[' + fmtTime(l.ts) + '] ' + l.speaker + '/' + (l.tentative ? '임시 인식(미확정)' : l.type) + ': ' + l.text; }).join('\n');
       if (!text) return toast('복사할 로그가 없습니다');
       copyText(text, '문진 로그를 복사했습니다');
     });
@@ -4096,7 +4320,7 @@
     var dd = $('#diagDownload'); if (dd) dd.addEventListener('click', diagDownload);
     var dcl = $('#diagClear'); if (dcl) dcl.addEventListener('click', function () {
       diagLog = [];
-      diagStat.restarts = []; diagStat.acks = []; diagStat.lastGap = null;
+      diagStat.restarts = []; diagStat.acks = []; diagStat.acks2 = []; diagStat.lastGap = null;
       diagStat.finals = 0; diagStat.interims = 0; diagStat.speech = 0; diagStat.drops = 0; diagStat.gapSuspects = 0;
       diagRenderAll();
       renderStage();
@@ -4270,7 +4494,7 @@
       voiceEvent: function (kind) { voiceEvent(kind || 'speech.start'); return window.__emsTest.stage(); },
       diag: function () { return diagLog.slice(-120); },
       diagExport: diagExport,
-      diagClear: function () { diagLog = []; diagStat.restarts = []; diagStat.acks = []; diagStat.lastGap = null; diagRenderAll(); },
+      diagClear: function () { diagLog = []; diagStat.restarts = []; diagStat.acks = []; diagStat.acks2 = []; diagStat.lastGap = null; diagRenderAll(); },
       testStart: testStart,
       testStop: testStop,
       testReport: function () { return testRun.report || (testRun.startedAt ? testCompute() : null); },
@@ -4291,7 +4515,7 @@
       /* 관제 화면에서 control-ack를 보내는 경로를 모의 확인할 때 */
       ackLog: function (id, ts) { handleEvent('control-ack', { id: id, ts: ts || Date.now(), rxAt: Date.now(), kind: 'log' }); return diagStat.acks.length; },
       logs: function () {
-        return S.logs.map(function (l) { return { id: l.id, speaker: l.speaker, type: l.type, text: l.text, fixed: !!l.speakerFixed }; });
+        return S.logs.map(function (l) { return { id: l.id, speaker: l.speaker, type: l.type, text: l.text, fixed: !!l.speakerFixed, tentative: !!l.tentative }; });
       },
       conscious: function () {
         return { avpu: S.card.avpu, by: S.card.avpuBy, stale: !!S.card.avpuStale, conv: S.card.conversation };
@@ -4312,7 +4536,31 @@
         alt.isFinal = !!isFinal;
         sttHandleResult({ resultIndex: 0, results: [alt] });
         return { interim: stt.interim, logs: S.logs.length };
-      }
+      },
+      /* [v2.13] 확정 경로·onend 잔여 임시 경로 주입 (실제 인식기 없이 같은 함수를 탄다) */
+      sttCommit: function (text, how) { sttCommit(text, how || 'final'); return { logs: S.logs.length, finals: diagStat.finals }; },
+      sttInterim: function (text) { stt.interim = String(text || ''); stt.interimAt = Date.now(); ses.liveBuffer = stt.interim; return stt.interim; },
+      sttOnend: function (text) {
+        /* r.onend 안의 ‘남은 임시 문장 확정’ 줄과 같은 경로 */
+        if (text != null) { stt.interim = String(text); stt.interimAt = Date.now(); }
+        if (stt.interim) sttCommitInterim('end');
+        return { logs: S.logs.length, tentatives: tentativeCount() };
+      },
+      timings: function () {
+        return {
+          acks: diagStat.acks.slice(), acks2: diagStat.acks2.slice(),
+          avgAck: diagStat.acks.length ? Math.round(diagStat.acks.reduce(function (a, b) { return a + b; }, 0) / diagStat.acks.length) : null,
+          avgStage2: diagStat.acks2.length ? Math.round(diagStat.acks2.reduce(function (a, b) { return a + b; }, 0) / diagStat.acks2.length) : null,
+          maxStage2: diagStat.acks2.length ? Math.max.apply(null, diagStat.acks2) : null
+        };
+      },
+      tentatives: function () {
+        return S.logs.filter(function (l) { return l.tentative; }).map(function (l) { return { id: l.id, text: l.text, how: l.interimHow }; });
+      },
+      confirmTentative: function (id) { confirmTentative(id); return { tentatives: tentativeCount(), logs: S.logs.length }; },
+      deleteTentative: function (id) { deleteTentative(id); return { tentatives: tentativeCount(), logs: S.logs.length }; },
+      speechEnd: function (ts) { stt.speechEndAt = ts || Date.now(); return stt.speechEndAt; },
+      shortKept: function () { return diagStat.shortKept; }
     };
   }
 
