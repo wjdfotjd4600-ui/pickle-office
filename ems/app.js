@@ -7,7 +7,7 @@
    ===================================================================== */
 (function () {
   'use strict';
-  window.__emsBuild = 'v2.6-2026-12-02';
+  window.__emsBuild = 'v2.7-2026-12-02';
 
   var CFG = window.EMS_CONFIG || {};
   var $ = function (s, r) { return (r || document).querySelector(s); };
@@ -1459,6 +1459,29 @@
     box.className = 'next-q' + (q.alert ? ' alert' : q.done ? ' done' : '');
   }
 
+  function syncZeroFixedLines(text) {
+    var i = S.intake;
+    var vals = {
+      '1. 사업장:': i.site || '미정',
+      '2. 위치:': i.location || '미정',
+      '3. 상세위치:': i.detail || '미정',
+      '4. 제목:': i.title || '구급출동',
+      '5. 일시:': fmtDateKor(i.receivedAt),
+      '6. 시간:': fmtTimeHM(i.receivedAt),
+      '7. 구분:': '인적',
+      '8. 등급:': gradeText(),
+      '9. 구역:': i.area || '사내',
+      '11. 냄새유형:': i.smell || '무',
+      '12. 인적사항:': personLine()
+    };
+    return String(text).split('\n').map(function (line) {
+      for (var k in vals) {
+        if (line.indexOf(k) === 0) return k + ' ' + vals[k];
+      }
+      return line;
+    }).join('\n');
+  }
+
   function persistReport() {
     if (S.mode !== 'control') return;
     try {
@@ -2601,7 +2624,11 @@
     });
 
     // ---- 사내 보고: 접수 입력 ----
-    function intakeChanged() { renderReports(); persistReport(); }
+    function intakeChanged() {
+      if (S.reports.zero.dirty && S.reports.zero.text) S.reports.zero.text = syncZeroFixedLines(S.reports.zero.text);
+      renderReports();
+      persistReport();
+    }
     var intakeMap = { '#in-site': 'site', '#in-location': 'location', '#in-detail': 'detail', '#in-title': 'title', '#in-smell': 'smell', '#in-grade': 'grade', '#in-area': 'area', '#in-org': 'org', '#in-name': 'name', '#in-contact': 'contact', '#in-ppe': 'ppe', '#in-hospital': 'hospital', '#in-etc': 'etc' };
     Object.keys(intakeMap).forEach(function (sel) {
       var el = $(sel);
