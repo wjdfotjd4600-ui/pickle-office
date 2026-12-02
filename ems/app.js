@@ -2435,6 +2435,7 @@
     clearInterval(ses.timer);
     clearInterval(ses.sttTimer);
     clearInterval(provisionalTimer);
+    if (stt.interim) sttCommitInterim();   /* 종료 직전까지 말한 중간 결과를 잃지 않게 */
     stopStt();
     stopRecording();
     var btn = $('#sessionStart'); if (btn) btn.disabled = false;
