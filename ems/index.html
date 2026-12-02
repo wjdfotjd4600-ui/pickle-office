@@ -17,7 +17,7 @@
 <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png">
 <link rel="icon" type="image/png" sizes="64x64" href="./icons/favicon-64.png">
 
-<link rel="stylesheet" href="styles.css?v=20">
+<link rel="stylesheet" href="styles.css?v=22">
 </head>
 <body class="mode-tablet">
 
@@ -94,10 +94,10 @@
               <b class="stt-alert-why" id="sttAlertWhy">음성인식이 중단되었습니다</b>
             </div>
             <div class="stt-alert-btns">
-              <button type="button" class="btn btn-sm" id="sttRetry">↻ 문자 변환 다시 시작</button>
-              <button type="button" class="btn btn-ghost btn-sm" id="sttOnlyMode">녹음 끄고 문자 변환만</button>
+              <button type="button" class="btn btn-sm" id="sttOnlyMode">문자 변환 우선으로 계속</button>
+              <button type="button" class="btn btn-ghost btn-sm" id="sttRetry">↻ 문자 변환 다시 시작</button>
             </div>
-            <div class="stt-alert-hint">안드로이드 크롬은 마이크를 녹음과 음성인식이 동시에 쓸 수 없습니다. 녹음을 끄면 문자 변환이 바로 다시 시작됩니다.</div>
+            <div class="stt-alert-hint">‘문자 변환 우선으로 계속’을 누르면 <b>진행 중인 문진과 기존 로그를 끊지 않고</b> 녹음만 정리한 뒤 문자 변환으로 바로 이어갑니다. (안드로이드 크롬은 마이크를 녹음과 음성인식이 동시에 쓸 수 없습니다.)</div>
           </div>
 
           <div class="mic-mode" id="micModeRow">
@@ -160,12 +160,18 @@
                 <button class="btn btn-ghost" id="demoAuto" type="button">▶ 전체 자동 진행</button>
                 <span class="hint">문진 시작 없이도 카드·관제가 갱신됩니다</span>
               </div>
+              <div class="demo-title" style="margin-top:12px">v2.11 시나리오 — 화자 자동 분리(질문/답변/진술/복창) · 의식 3단계</div>
+              <div class="demo-btns" id="demoBtns211"></div>
+              <div class="row">
+                <button class="btn btn-ghost" id="demoAuto211" type="button">▶ 전체 자동 진행</button>
+                <span class="hint">화자를 지정하지 않고 문장만 넣어 자동 판별을 시험합니다</span>
+              </div>
             </div>
           </details>
 
           <div class="log-wrap">
             <div class="log-head">
-              <span>문진 로그 <b id="tabletLogCount">0</b> <small class="hint">화자·유형은 자동 판별 · 잘못되면 화자 배지를 눌러 수정</small></span>
+              <span>문진 로그 <b id="tabletLogCount">0</b> <small class="hint">화자·유형은 자동 판별 · 화자 배지를 한 번 누르면 대원/환자/화자 미확인으로 바로 정정</small></span>
               <button class="btn btn-tiny" id="logClear" type="button">비우기</button>
             </div>
             <div class="log" id="tabletLog">
@@ -233,6 +239,7 @@
                 <option value="U">U — 무반응</option>
               </select>
               <small class="ev" id="ev-avpu"></small>
+              <div class="avpu-note" id="avpuNote">아직 의식을 확인하지 않았습니다.</div>
             </label>
             <label class="field"><span>GCS</span>
               <div class="with-unit"><input id="f-gcs" type="number" min="3" max="15" placeholder="3–15"><em>점</em></div>
@@ -330,7 +337,7 @@
             <div class="cf"><span>맥박 / 호흡</span><b id="c-pulse">—</b></div>
             <div class="cf"><span>SpO₂ / 체온</span><b id="c-spo2">—</b></div>
             <div class="cf"><span>혈당 / 통증</span><b id="c-glucose">—</b></div>
-            <div class="cf"><span>의식</span><b id="c-conscious">—</b></div>
+            <div class="cf"><span>의식</span><b id="c-conscious">—</b><small class="avpu-note" id="c-consciousNote"></small></div>
             <div class="cf"><span>이송</span><b id="c-transport">—</b></div>
             <div class="cf wide"><span>특이사항</span><b id="c-memo" class="memo">—</b></div>
           </div>
@@ -616,6 +623,6 @@ window.addEventListener('unhandledrejection', function (e) { window.__errs.push(
 </script>
 <script src="vendor/qrcode.js"></script>
 <script src="config.js"></script>
-<script src="app.js?v=21"></script>
+<script src="app.js?v=22"></script>
 </body>
 </html>

@@ -7,7 +7,7 @@
    ===================================================================== */
 (function () {
   'use strict';
-  window.__emsBuild = 'v2.10-2026-12-02';
+  window.__emsBuild = 'v2.11-2026-12-02';
 
   var CFG = window.EMS_CONFIG || {};
   var $ = function (s, r) { return (r || document).querySelector(s); };
@@ -21,6 +21,8 @@
       symptoms: [],                       /* [{name,status:'present'|'absent',evidence}] */
       sys: '', dia: '', pulse: '', rr: '', spo2: '', temp: '', glucose: '', pain: '',
       avpu: '', gcs: '', transport: '', memo: '',
+      avpuBy: '', avpuEvidence: '', avpuStale: false,   /* 확정 의식의 확인 주체 · 근거 */
+      conversation: { state: '', evidence: '', ts: 0 }, /* 대화 기반 의식 추정: alert | reassess | '' */
       evidence: {},                       /* field -> 근거 발화 */
       updatedAt: 0
     };
@@ -367,14 +369,65 @@
     return out;
   }
 
-  function parseConsciousness(t) {
-    var out = {};
-    var mg = t.match(/GCS\s*(?:가|는|이)?\s*(\d{1,2})/i);
-    if (mg) { var g = +mg[1]; if (g >= 3 && g <= 15) out.gcs = String(g); }
-    if (/(무의식|의식\s*없|반응\s*없|깨우지\s*못|U\s*반응|GCS\s*[3-8]\b)/.test(t)) out.avpu = 'U';
-    else if (/(의식\s*(저하|혼미|변화)|혼미|몽롱|V\s*반응|P\s*반응|GCS\s*(?:9|1[0-3])\b)/.test(t)) out.avpu = 'V';
-    else if (/(명료|의식\s*있|또렷|A\s*반응)/.test(t)) out.avpu = 'A';
-    return out;
+  /* ==================================================== 화자 · 발언 종류
+     [v2.11] 화자와 발언 종류를 각각 독립적으로 판별한다.
+     - 단순 교대(번갈아 말하기) 추정은 쓰지 않는다. 종결어미·2인칭 호칭·지시/측정 표현·
+       증상 1인칭 표현·직전 발화와의 문맥(대원 질문에 대한 짧은 답)을 함께 본다.
+     - 어느 쪽인지 근거가 부족하면 '미상'(화자 미확인)으로 남긴다. 현장에서 1탭으로 교정한다. */
+  var SECOND_PERSON_RE = /(아프세요|아프신가요|아프십니까|불편하세요|어떠세요|어떠신가요|계세요|계신가요|있으세요|있으신가요|되세요|시나요|셨나요|세요|십니까|나요|까요|시죠|하죠|거죠|맞죠)/;
+  var READBACK_RE = /(말씀이시죠|말씀하시는\s*거죠|말씀하신\s*거죠|그렇죠|그쵸|맞죠|맞으시죠|이시죠|하시죠|거죠|라고\s*(하셨|말씀)|신고하신\s*거죠|그러시죠)/;
+  var CREW_ACTION_RE = /(측정(해|하|할|좀)|확인(해|하|했|할|좀)|올려\s*주세요|주무세요|불러\s*주세요|불러주세요|말씀해\s*주세요|보여\s*주세요|따라\s*하세요|눈\s*떠\s*주세요|압박해\s*주세요|숨\s*(크게\s*)?들이)/;
+  var CREW_VITAL_RE = /(혈압|맥박|산소포화도|SpO2|포화도|체온|호흡수|혈당|GCS|수축기|이완기)/i;
+  var CREW_OBS_RE = /(의식\s*(이|은|는|가)?\s*(명료|정상|또렷|있|깨어)|의식\s*명료|명료합니다|명료하(다|고|시)|AVPU\s*[AVPU]|A\s*반응|V\s*반응|P\s*반응|U\s*반응|부르면|눈을\s*(떴|뜨)|자극에\s*(반응|움찔)|혼미|기면|몽롱|반응이\s*(느리|둔))/;
+  var PATIENT_MARK_RE = /(제가|저는|나는|내가|아까부터|전부터|숨이|가슴이|머리가|배가|허리가|어지럽|몽롱|아파요|아프고|아파서|차요|가빠요|가쁘|떨려요|메스꺼|토했|열이|기침|어눌|저리|붓|소변|설사|잠이\s*안|먹었|마셨)/;
+  var SELF_REPORT_RE = /(제가|저는|나는|내가|정신이|어지럽|숨이|가슴이|머리가|배가|허리가)/;
+  var ANSWER_HEAD_RE = /^(네|예|응|아니요|아뇨|아니|아니에요|아닙니다|없어요|있어요|맞아요|맞습니다|괜찮아요|몰라요|모르겠어요|글쎄요)(?=[\s,.!?]|$)/;
+
+  function classifyType(t) {
+    if (READBACK_RE.test(t)) return '복창';
+    if (/(아니라|아니에요|아닙니다|잘못\s*(말|알)|정정|다시\s*말|말씀하신\s*게\s*아니)/.test(t) && /\d/.test(t)) return '정정';
+    if (countQuestions(t) > 0) return '질문';
+    if (ANSWER_HEAD_RE.test(t) || /(없어요|있어요|맞아요|아니에요|괜찮아요|모르겠어요)$/.test(t)) return '답변';
+    return '진술';
+  }
+
+  /* 화자 판정 — 근거 점수를 남겨 화면·로그에 이유를 보여 줄 수 있게 한다 */
+  function classifySpeaker(text, type, ctx) {
+    var t = String(text || '');
+    var last = (ctx && ctx.last) || null;
+    var crew = 0, pat = 0, why = [];
+    var second = SECOND_PERSON_RE.test(t);
+
+    if (type === '복창') { crew += 4; why.push('복창 표현'); }
+    if (type === '질문') {
+      if (second) { crew += 4; why.push('환자에게 묻는 질문형'); }
+      else { crew += 1; why.push('질문'); }
+    }
+    if (CREW_ACTION_RE.test(t)) { crew += 3; why.push('지시·측정 표현'); }
+    if (CREW_VITAL_RE.test(t) && /(확인|측정|입니다|이에요|나왔|입니다)/.test(t)) { crew += 3; why.push('활력징후 보고'); }
+    if (CREW_OBS_RE.test(t) && !SELF_REPORT_RE.test(t)) { crew += 3; why.push('의식 관찰·평가'); }
+
+    if (!second && PATIENT_MARK_RE.test(t)) { pat += 2; why.push('증상·1인칭 표현'); }
+    if (type === '답변') { pat += 2; why.push('답변'); }
+    if (type === '정정') { pat += 1; }
+
+    if (ANSWER_HEAD_RE.test(t)) {
+      if (last && last.speaker === '대원' && (last.type === '질문' || last.type === '복창')) { pat += 2; why.push('직전 대원 질문에 대한 짧은 답'); }
+      else if (last && last.speaker === '환자') { crew += 2; why.push('직전 환자 발화 뒤 짧은 호응'); }
+    }
+
+    var speaker;
+    if (crew >= 2 && pat >= 2) speaker = '미상';
+    else if (crew > pat) speaker = '대원';
+    else if (pat > crew) speaker = '환자';
+    else speaker = (type === '질문' || type === '복창') ? '대원' : '미상';
+    if (speaker === '미상' && (crew || pat)) why.push('대원·환자 근거가 함께 있음');
+    if (speaker === '미상' && !crew && !pat) why.push('화자 단서 없음');
+    return { speaker: speaker, crew: crew, patient: pat, why: why };
+  }
+
+  function inferSpeaker(text, type, ctx) {
+    return classifySpeaker(text, type, ctx).speaker;
   }
 
   function parseSex(t) {
@@ -389,20 +442,37 @@
     return n;
   }
 
-  function classifyType(t) {
-    if (/(아니라|아니에요|아닙니다|잘못\s*(말|알)|정정|다시\s*말|말씀하신\s*게\s*아니)/.test(t) && /\d/.test(t)) return '정정';
-    if (/(시고|이시고|하시고|거죠|맞죠|그렇죠|신고하신|말씀하신)/.test(t)) return '복창';
-    if (countQuestions(t) > 0) return '질문';
-    if (/^(네|예|응|아니요|아뇨|아니|맞아요|맞습니다|없어요|있어요|괜찮아요|안\s*아파요|못\s*해요)(?=[\s,.!?]|$)/.test(t) ||
-        /(없어요|있어요|맞아요|아니에요|괜찮아요|모르겠어요)$/.test(t)) return '답변';
-    return '진술';
+  /* ==================================================== 의식(AVPU) 3단계
+     [v2.11] 환자 발화만으로 AVPU 값을 확정하지 않는다.
+     - 대화 가능 추정(alert) · 대원 확인(confirmed A) · 재평가 필요(reassess)를 나눠 기록하고,
+       카드의 avpu(확정값)에는 대원이 확인한 값만 넣는다. Pre-KTAS·보고 초안은 avpu만 본다. */
+  var CONS_CONFIRM_RE = /(의식\s*(이|은|는|가)?\s*(명료|정상|또렷|깨어)|의식\s*명료|명료합니다|명료하(다|고|시)|AVPU\s*(A|에이)|A\s*반응|GCS\s*15)/;
+  var CONS_OBS_RE = /(부르면.{0,20}(눈|반응|대답).{0,16}(떴|뜨|감|잠|없|느리|둔|못|안\s*하)|눈을\s*(떴|뜨).{0,12}(다시|감|잠)|눈이\s*감기|자극에\s*(반응|움찔)|혼미|기면|몽롱|반응이\s*(느리|둔|없)|불러도.{0,12}(대답|반응).{0,10}없|의식이\s*(떨어|저하|나빠)|GCS\s*(?:[3-9]|1[0-3])\b)/;
+
+  var CONS_INSTRUCTION_RE = /(확인해\s*주세요|확인해\s*보세요|확인하세요|측정해\s*주세요|보세요|주세요)/;
+
+  function assessConsciousness(t, speaker, type, ctx) {
+    if (type === '질문' || type === '복창') return null;
+    /* ‘부르면 눈을 뜨는지 확인해 주세요’, ‘의식 명료한지 확인해 주세요’ 같은 지시는 관찰도 확인도 아니다 */
+    if (CONS_INSTRUCTION_RE.test(t) && !/(혼미|기면|몽롱|떴다가|떴었|감겼|자극에)/.test(t)) return null;
+    if (CONS_OBS_RE.test(t)) return { state: 'reassess', evidence: t };
+    if (CONS_CONFIRM_RE.test(t) && speaker !== '환자') return { state: 'confirmed', evidence: t };
+    if (speaker !== '환자') return null;
+    if (type === '진술' && norm(t).length >= 4) return { state: 'alert', evidence: t };
+    if (type === '답변' && norm(t).length >= 2 && ctx && ctx.last && ctx.last.speaker === '대원') return { state: 'alert', evidence: t };
+    return null;
   }
 
-  function inferSpeaker(text, type) {
-    if (type === '질문' || type === '복창') return '대원';
-    if (type === '답변' || type === '정정') return '환자';
-    if (/(혈압|맥박|산소포화도|SpO2|체온|호흡수|혈당|GCS|확인|측정|점입니다|수축기|이완기)/i.test(text) && !/(아파|아프|숨이)/.test(text)) return '대원';
-    return '환자';
+  function parseConsciousness(t, speaker) {
+    var out = {};
+    var mg = t.match(/GCS\s*(?:가|는|이)?\s*(\d{1,2})/i);
+    if (mg) { var g = +mg[1]; if (g >= 3 && g <= 15) out.gcs = String(g); }
+    /* AVPU 값은 대원이 확인한 발화에서만 숫자로 확정한다. 환자의 자기 표현은 재평가 신호로 쓴다. */
+    if (speaker !== '환자') {
+      if (/(무의식|의식\s*없|반응\s*없|깨우지\s*못|U\s*반응|AVPU\s*U)/.test(t)) out.avpu = 'U';
+      else if (/(의식\s*(저하|혼미|변화)|혼미|몽롱|V\s*반응|P\s*반응|AVPU\s*[VP])/.test(t)) out.avpu = 'V';
+    }
+    return out;
   }
 
   function detectCorrections(text, card) {
@@ -425,20 +495,27 @@
     return out;
   }
 
+  function lastLogEntry() {
+    for (var i = S.logs.length - 1; i >= 0; i--) if (S.logs[i] && S.logs[i].speaker !== '시스템') return S.logs[i];
+    return null;
+  }
+
   function ruleAnalyze(text, card, ctx) {
     var t = String(text).replace(/\s+/g, ' ').trim();
+    var context = ctx || { last: lastLogEntry() };
     var type = classifyType(t);
-    var speaker = inferSpeaker(t, type);
+    var spk = classifySpeaker(t, type, context);
+    var speaker = spk.speaker;
     var res = {
-      source: 'rules', speaker: speaker, type: type,
+      source: 'rules', speaker: speaker, speakerWhy: spk.why, type: type,
       updates: [], corrections: detectCorrections(t, card), recheck: [],
-      hints: [], missing: [], chief: null
+      hints: [], missing: [], chief: null, conscious: assessConsciousness(t, speaker, type, context)
     };
 
     /* 질문만으로는 카드 값을 바꾸지 않는다. 질문에 나온 증상을 기억해 둔다. */
     if (type === '질문') {
       var qs = detectSymptoms(t).map(function (s) { return s.name; });
-      if (qs.length) S.pendingQuestions = { symptoms: qs, text: t, ts: Date.now() };
+      if (qs.length) S.pendingQuestions = { symptoms: qs, text: t, speaker: speaker, ts: Date.now() };
       return res;
     }
 
@@ -485,7 +562,7 @@
 
     var v = parseVitals(t);
     Object.keys(v).forEach(function (k) { res.updates.push({ field: k, value: v[k], evidence: t }); });
-    var c = parseConsciousness(t);
+    var c = parseConsciousness(t, speaker);
     Object.keys(c).forEach(function (k) { res.updates.push({ field: k, value: c[k], evidence: t }); });
 
     if (/(아파\s*보|힘들어\s*보|상태가\s*나빠\s*보)/.test(t)) res.updates.push({ field: 'look', value: '아파보임', evidence: t });
@@ -494,8 +571,8 @@
 
     if (type === '복창') {
       S.lastReadback = { text: t, updates: res.updates.slice(), ts: Date.now() };
-      /* 복창 자체는 카드에 반영하지 않는다(환자 확인 전). */
-      var echo = { source: res.source, speaker: speaker, type: type, updates: [], corrections: [], recheck: [], hints: [], missing: [] };
+      /* 복창 자체는 카드에 반영하지 않는다(환자 확인 전). 의식 추정도 바꾸지 않는다. */
+      var echo = { source: res.source, speaker: speaker, speakerWhy: spk.why, type: type, updates: [], corrections: [], recheck: [], hints: [], missing: [], conscious: null };
       return echo;
     }
     return res;
@@ -518,18 +595,22 @@
     var system = [
       '너는 119 구급대의 문진 기록 보조다. 환자와 대원의 발화를 구분하고, 환자카드에 반영할 사실만 추출한다.',
       '규칙:',
-      '1) 질문·복창·지시는 대원, 대답·증상 진술은 환자로 본다. 확실하지 않으면 speaker를 "미상"으로 둔다.',
-      '2) type은 질문/답변/복창/정정/진술/기타 중 하나다.',
-      '3) 질문만으로는 어떤 값도 확정하지 않는다.',
-      '4) 부정 응답("아니요", "안 아파요", "없어요")은 해당 증상을 status "absent"로 기록한다.',
-      '5) 복창에 대한 긍정은 이미 있는 값을 중복 입력하지 않는다.',
-      '6) "63세가 아니라 64세" 같은 정정은 corrections에 from/to로 기록한다.',
-      '7) 한 발화에 여러 질문이 있고 답이 모호하면 recheck에 이유를 적는다.',
-      '8) 각 값에는 근거가 된 발화 원문(evidence)을 그대로 붙인다.',
-      '9) 발화·측정값에 없는 내용은 추측하지 않는다. 불확실하면 confidence를 낮춘다.',
-      '10) Pre-KTAS 등급을 직접 정하지 말고, 확인된 소견만 findings와 criteria_hints에 구조화한다.',
+      '1) 화자(speaker)와 발언 종류(type)는 서로 독립적으로 판단한다. 질문형·복창·지시·측정 보고는 대원, 대답·증상 진술은 환자다.',
+      '2) 번갈아 말한다는 이유만으로 화자를 바꾸지 말고, 종결어미·호칭·내용으로 판단한다. 환자가 연속으로 말해도 계속 환자다.',
+      '3) 대원과 환자 어느 쪽인지 근거가 부족하면 speaker를 "미상"으로 둔다(억지로 정하지 않는다).',
+      '4) type은 질문/답변/복창/정정/진술/기타 중 하나다.',
+      '5) 질문만으로는 어떤 값도 확정하지 않는다.',
+      '6) 부정 응답("아니요", "안 아파요", "없어요")은 해당 증상을 status "absent"로 기록한다.',
+      '7) 복창에 대한 긍정은 이미 있는 값을 중복 입력하지 않는다.',
+      '8) "63세가 아니라 64세" 같은 정정은 corrections에 from/to로 기록한다.',
+      '9) 한 발화에 여러 질문이 있고 답이 모호하면 recheck에 이유를 적는다.',
+      '10) 각 값에는 근거가 된 발화 원문(evidence)을 그대로 붙인다.',
+      '11) 발화·측정값에 없는 내용은 추측하지 않는다. 불확실하면 confidence를 낮춘다.',
+      '12) 의식(AVPU)은 대원이 "의식 명료합니다", "AVPU A" 처럼 확인한 발화에서만 updates에 avpu를 넣는다. 환자가 말을 잘한다는 것만으로 avpu를 넣지 말고 consciousness_dialog.state를 alert로 둔다.',
+      '13) "부르면 잠깐 눈을 떴다가 다시 잠든다", "자극에 반응", "혼미·기면" 같은 의식 저하 관찰은 consciousness_dialog.state를 reassess로 둔다.',
+      '14) Pre-KTAS 등급을 직접 정하지 말고, 확인된 소견만 findings와 criteria_hints에 구조화한다.',
       '반드시 아래 JSON 스키마만 출력한다.',
-      '{"speaker":"환자|대원|미상","type":"질문|답변|복창|정정|진술|기타","updates":[{"field":"age|sex|onset|chief|symptom_present|symptom_absent|sys|dia|pulse|rr|spo2|temp|glucose|pain|avpu|gcs|look|mechanism|transport|memo","value":"문자열","evidence":"원문","confidence":0.0}],"corrections":[{"field":"age|sys|dia|pulse|spo2|temp","from":"문자열","to":"문자열","evidence":"원문"}],"recheck":[{"reason":"문자열","evidence":"원문"}],"findings":{"respiratory":"정상|경증|중등도|중증|무호흡|미확인","circulation":"정상|혈역학적장애|쇼크|미확인","consciousness":"명료|의식변화|무의식|미확인","seizure":null,"pain_score":null,"pain_severity":"경증|중등도|중증|미확인","fever":null,"look_ill":null,"injury":"","onset":"","other":[]},"criteria_hints":["공식 4단계 판단기준 문구"],"missing_for_triage":["문자열"]}'
+      '{"speaker":"환자|대원|미상","type":"질문|답변|복창|정정|진술|기타","updates":[{"field":"age|sex|onset|chief|symptom_present|symptom_absent|sys|dia|pulse|rr|spo2|temp|glucose|pain|avpu|gcs|look|mechanism|transport|memo","value":"문자열","evidence":"원문","confidence":0.0}],"corrections":[{"field":"age|sys|dia|pulse|spo2|temp","from":"문자열","to":"문자열","evidence":"원문"}],"recheck":[{"reason":"문자열","evidence":"원문"}],"consciousness_dialog":{"state":"none|alert|reassess|confirmed","evidence":"원문"},"findings":{"respiratory":"정상|경증|중등도|중증|무호흡|미확인","circulation":"정상|혈역학적장애|쇼크|미확인","consciousness":"명료|의식변화|무의식|미확인","seizure":null,"pain_score":null,"pain_severity":"경증|중등도|중증|미확인","fever":null,"look_ill":null,"injury":"","onset":"","other":[]},"criteria_hints":["공식 4단계 판단기준 문구"],"missing_for_triage":["문자열"]}'
     ].join('\n');
     var user = '현재 환자카드:\n' + JSON.stringify(cardForAI()) +
       '\n\n최근 대화:\n' + (recent || '(없음)') +
@@ -550,7 +631,7 @@
       source: 'openai',
       speaker: ['환자', '대원', '미상'].indexOf(obj.speaker) >= 0 ? obj.speaker : '미상',
       type: ['질문', '답변', '복창', '정정', '진술', '기타'].indexOf(obj.type) >= 0 ? obj.type : '진술',
-      updates: [], corrections: [], recheck: [], hints: [], missing: []
+      updates: [], corrections: [], recheck: [], hints: [], missing: [], conscious: null
     };
     if (Array.isArray(obj.updates)) {
       obj.updates.forEach(function (u) {
@@ -581,7 +662,13 @@
       var f = obj.findings;
       if (f.pain_score != null && num(f.pain_score) !== null) res.updates.push({ field: 'pain', value: String(f.pain_score), evidence: 'AI 소견' });
     }
-    if (res.speaker === '미상' && res.type !== '기타') res.speaker = inferSpeaker('', res.type);
+    if (obj.consciousness_dialog && typeof obj.consciousness_dialog === 'object') {
+      var cd = obj.consciousness_dialog;
+      var st = ['alert', 'reassess', 'confirmed'].indexOf(cd.state) >= 0 ? cd.state : 'none';
+      if (st !== 'none') res.conscious = { state: st, evidence: String(cd.evidence || '') };
+    }
+    /* AI가 화자를 비웠으면 문장으로만 보조 판단한다. 단 '미상'으로 준 것은 그대로 둔다. */
+    if (!obj.speaker && res.type !== '기타') res.speaker = inferSpeaker('', res.type);
     return res;
   }
 
@@ -634,7 +721,7 @@
     age: '나이', sex: '성별', chief: '주증상', onset: '발병 경과',
     sys: '수축기 혈압', dia: '이완기 혈압', pulse: '맥박', rr: '호흡수', spo2: '산소포화도',
     temp: '체온', glucose: '혈당', pain: '통증', avpu: '의식(AVPU)', gcs: 'GCS',
-    transport: '이송', memo: '특이사항'
+    transport: '이송', memo: '특이사항', speaker: '화자'
   };
   var NUM_RANGE = {
     age: [0, 120], sys: [50, 300], dia: [20, 200], pulse: [20, 250], rr: [4, 80],
@@ -697,6 +784,37 @@
     return true;
   }
 
+  function applyConsciousness(c, text) {
+    var card = S.card;
+    var ts = Date.now();
+    if (!c || !c.state) return false;
+    if (c.state === 'confirmed') {
+      setField('avpu', 'A', { evidence: c.evidence || text, source: 'auto' });
+      card.avpuBy = '대원 확인';
+      card.avpuEvidence = c.evidence || text;
+      card.avpuStale = false;
+      card.conversation = { state: '', evidence: '', ts: ts };
+      S.recheck = S.recheck.filter(function (r) { return !/^의식 재평가 필요/.test(r.reason); });
+      return true;
+    }
+    if (c.state === 'reassess') {
+      card.conversation = { state: 'reassess', evidence: c.evidence || text, ts: ts };
+      if (card.avpu === 'A') card.avpuStale = true;
+      var reason = '의식 재평가 필요 — 관찰: “' + String(c.evidence || text).slice(0, 60) + '”';
+      if (!S.recheck.some(function (r) { return r.reason === reason; })) {
+        S.recheck.push({ id: uid(), reason: reason, evidence: c.evidence || text, ts: ts });
+      }
+      return true;
+    }
+    if (c.state === 'alert') {
+      if (card.avpu) return false;                                   /* 확정값을 추정으로 덮지 않는다 */
+      if (card.conversation && card.conversation.state === 'reassess') return false;
+      card.conversation = { state: 'alert', evidence: c.evidence || text, ts: ts };
+      return true;
+    }
+    return false;
+  }
+
   function applyAnalysis(res, text) {
     /* 실제로 바뀐 필드 목록을 돌려준다. 호출부는 truthy 여부와 강조 표시에 함께 쓴다. */
     var touched = [];
@@ -730,6 +848,12 @@
       var dup = S.recheck.some(function (x) { return x.reason === r.reason; });
       if (!dup) S.recheck.push({ id: uid(), reason: r.reason, evidence: r.evidence || text, ts: Date.now() });
     });
+    if (res.conscious) {
+      var convBefore = S.card.conversation ? S.card.conversation.state : '';
+      applyConsciousness(res.conscious, text);
+      if (S.card.conversation && S.card.conversation.state !== convBefore) mark('avpu');
+      if (res.conscious.state === 'confirmed') mark('avpu');
+    }
     if (res.hints && res.hints.length) {
       S.aiHints = res.hints.slice();
     }
@@ -1071,6 +1195,7 @@
       el.value = c[k] == null ? '' : c[k];
     });
     renderSymptoms('#symptomChips', true);
+    renderConsciousNote();
     var chiefEv = $('#ev-chief');
     if (chiefEv) {
       var lastSym = (c.symptoms || []).filter(function (x) { return x.evidence; }).slice(-1)[0];
@@ -1100,6 +1225,31 @@
     }
     $('#cardUpdated').textContent = (S.cardUpdated) ? '마지막 수정 ' + fmtTime(S.cardUpdated) : '마지막 수정 —';
     renderNextQuestion();
+  }
+
+  /* 의식 표시 — 확정(대원 확인) / 추정(대화 가능) / 재평가 필요를 섞지 않는다 */
+  function renderConsciousNote() {
+    var c = S.card;
+    var conv = c.conversation || { state: '' };
+    var state = '', html = '아직 의식을 확인하지 않았습니다.';
+    if (conv.state === 'reassess') {
+      state = 'bad';
+      html = '<b>재평가 필요</b> — “' + esc(String(conv.evidence || '').slice(0, 70)) + '”' +
+        (c.avpu ? ' · 이전 확인(' + esc(c.avpu) + ')은 대원 재확인 전까지 그대로 둡니다.' : '');
+    } else if (c.avpu) {
+      state = 'ok';
+      html = '<b>AVPU ' + esc(c.avpu) + ' · ' + esc(c.avpuBy || '대원 확인') + '</b>';
+      if (c.avpuEvidence) html += ' — “' + esc(String(c.avpuEvidence).slice(0, 60)) + '”';
+    } else if (conv.state === 'alert') {
+      state = 'guess';
+      html = '<b>대화 가능 · Alert 추정</b> (미확정 · 보고서·Pre-KTAS 미반영) — “' + esc(String(conv.evidence || '').slice(0, 60)) + '”';
+    }
+    ['#avpuNote', '#c-consciousNote'].forEach(function (sel) {
+      var node = $(sel);
+      if (!node) return;
+      node.innerHTML = html;
+      node.className = 'avpu-note' + (state ? ' ' + state : '');
+    });
   }
 
   function renderRecheck() {
@@ -1148,7 +1298,8 @@
     $('#c-pulse').textContent = (c.pulse ? c.pulse + ' bpm' : '—') + ' / ' + (c.rr ? c.rr + '회' : '—');
     $('#c-spo2').textContent = (c.spo2 ? c.spo2 + ' %' : '—') + ' / ' + (c.temp ? c.temp + ' ℃' : '—');
     $('#c-glucose').textContent = (c.glucose ? c.glucose + ' mg/dL' : '—') + ' / ' + (c.pain !== '' ? c.pain + '/10' : '—');
-    $('#c-conscious').textContent = (c.avpu ? c.avpu : '—') + (c.gcs ? ' · GCS ' + c.gcs : '');
+    $('#c-conscious').textContent = (c.avpu ? 'AVPU ' + c.avpu : '—') + (c.gcs ? ' · GCS ' + c.gcs : '') + (c.avpuStale ? ' · 재확인 필요' : '');
+    renderConsciousNote();
     $('#c-transport').textContent = c.transport || '—';
     $('#c-memo').textContent = c.memo || '—';
     renderSymptoms('#c-symptoms', false);
@@ -1482,7 +1633,9 @@
     if (resp && num(c.spo2) === null) return { label: '다음 질문', text: '산소포화도를 측정해 주세요.' };
     if (num(c.sys) === null) return { label: '다음 질문', text: '혈압을 측정해 주세요.' };
     if (num(c.pulse) === null) return { label: '다음 질문', text: '맥박을 확인해 주세요.' };
-    if (!c.avpu && num(c.gcs) === null) return { label: '다음 질문', text: '환자 의식은 명료한가요?' };
+    var conv = c.conversation || { state: '' };
+    if (conv.state === 'reassess') return { label: '재평가 필요', text: '의식을 다시 확인해 주세요 — “' + String(conv.evidence || '').slice(0, 40) + '”', alert: true };
+    if (!c.avpu && num(c.gcs) === null) return { label: '다음 질문', text: conv.state === 'alert' ? '대화로 보아 의식은 명료해 보입니다 — “의식 명료”를 확인해 주세요.' : '환자 의식은 명료한가요?' };
     if (hasSym(c, /흉통|복통|두통|통증/) && c.pain === '') return { label: '다음 질문', text: '통증 정도를 0–10으로 말씀해 주세요.' };
     if (!c.transport) return { label: '다음 질문', text: '이송 병원과 출발 시간을 확인해 주세요.' };
     return { label: '확인 완료', text: '필수 정보가 모두 확인되었습니다.', done: true };
@@ -1554,13 +1707,105 @@
   }
 
   /* ============================================================ 로그 */
-  var TYPE_CLASS = { '질문': 'q', '답변': 'a', '복창': 'r', '정정': 'c', '진술': 's', '기타': 'e' };
+  var TYPE_CLASS = { '질문': 'q', '답변': 'a', '복창': 'r', '정정': 'c', '진술': 's', '기타': 'e', '안내': 'n' };
+  function spkLabel(sp) { return sp === '미상' ? '화자 미확인' : (sp || '화자 미확인'); }
+
   function logLineHtml(l) {
-    return '<div class="line ' + (l.speaker === '대원' ? 'crew' : 'patient') + ' ' + (l.type === '정정' ? 'correction' : '') + '" data-log="' + esc(l.id) + '">' +
-      '<button type="button" class="who" data-flip="' + esc(l.id) + '" title="눌러서 화자 수정">' + esc(l.speaker) + '</button>' +
+    var sys = l.speaker === '시스템';
+    var cls = sys ? 'sys' : l.speaker === '대원' ? 'crew' : l.speaker === '환자' ? 'patient' : 'unknown';
+    return '<div class="line ' + cls + (l.type === '정정' ? ' correction' : '') + (l.speakerFixed ? ' fixed' : '') + '" data-log="' + esc(l.id) + '">' +
+      (sys
+        ? '<span class="who">시스템</span>'
+        : '<button type="button" class="who" data-flip="' + esc(l.id) + '" title="눌러서 화자 수정 (대원 / 환자 / 화자 미확인)' +
+          (l.speakerWhy && l.speakerWhy.length ? ' · 판정: ' + esc(l.speakerWhy.join(', ')) : '') + '">' + esc(spkLabel(l.speaker)) + '</button>') +
       '<span class="ttype ' + (TYPE_CLASS[l.type] || 'e') + '">' + esc(l.type || '발화') + '</span>' +
       '<span class="txt">' + esc(l.text) + '</span>' +
-      '<span class="t">' + fmtTime(l.ts) + '</span></div>';
+      '<span class="t">' + fmtTime(l.ts) + '</span>' +
+      (sys ? '' : '<div class="spk-pick" hidden><span class="spk-pick-k">화자 정정</span>' +
+        '<button type="button" data-setspk="대원">대원</button>' +
+        '<button type="button" data-setspk="환자">환자</button>' +
+        '<button type="button" data-setspk="미상">화자 미확인</button></div>') +
+      '</div>';
+  }
+
+  function closePendingPicks() {
+    $$('.line.picking').forEach(function (el) {
+      el.classList.remove('picking');
+      var p = el.querySelector('.spk-pick');
+      if (p) p.hidden = true;
+    });
+  }
+
+  function openLogSpeakerPick(id) {
+    var line = null;
+    $$('.line').forEach(function (el) { if (el.getAttribute('data-log') === id) line = el; });
+    if (!line) return;
+    var was = line.classList.contains('picking');
+    closePendingPicks();
+    if (was) return;
+    line.classList.add('picking');
+    var p = line.querySelector('.spk-pick');
+    if (p) p.hidden = false;
+  }
+
+  /* 화자 1탭 정정 — 로그·이력·카드(대화 기반 의식)를 함께 다시 계산한다 */
+  function setLogSpeaker(id, next) {
+    var l = null;
+    for (var i = 0; i < S.logs.length; i++) if (S.logs[i].id === id) { l = S.logs[i]; break; }
+    closePendingPicks();
+    if (!l) return;
+    if (l.speaker === next) { renderAllLogs(); return; }
+    var before = l.speaker;
+    l.speaker = next;
+    l.speakerFixed = true;
+    addHistory('speaker', spkLabel(before), spkLabel(next), l.text, 'correction');
+    recalcCardFromSpeaker(l, before, next);
+    renderAllLogs();
+    renderHistory();
+    renderTabletCard(['avpu']);
+    renderControlCard(['avpu']);
+    refreshTriage();
+    broadcastCard();
+    persist();
+    send('log-edit', { id: id, speaker: next });
+    toast('화자를 ' + spkLabel(next) + '(으)로 수정했습니다');
+  }
+
+  function recalcCardFromSpeaker(l, before, next) {
+    var c = S.card, changed = false;
+    if (next !== '환자') {
+      /* 환자 발화로 잘못 읽혀 들어간 증상·근거를 되돌린다 */
+      var keep = c.symptoms.filter(function (s) { return !(s.evidence && s.evidence === l.text && s.status === 'present'); });
+      if (keep.length !== c.symptoms.length) { c.symptoms = keep; changed = true; }
+      Object.keys(c.evidence).forEach(function (f) { if (c.evidence[f] === l.text) delete c.evidence[f]; });
+    } else if (before !== '환자') {
+      detectSymptoms(l.text).forEach(function (s) { setSymptom(s.name, s.status, l.text); changed = true; });
+    }
+    recomputeDialog();
+    if (changed) { c.updatedAt = Date.now(); S.cardUpdated = c.updatedAt; }
+  }
+
+  function recomputeDialog() {
+    var conv = { state: '', evidence: '', ts: 0 };
+    var confirmed = null;
+    S.logs.forEach(function (l) {
+      if (l.speaker === '시스템') return;
+      var a = assessConsciousness(l.text, l.speaker, l.type, { last: null });
+      if (!a) return;
+      if (a.state === 'confirmed') { confirmed = a; conv = { state: '', evidence: '', ts: 0 }; }
+      else if (a.state === 'reassess') conv = { state: 'reassess', evidence: a.evidence, ts: l.ts };
+      else if (a.state === 'alert' && !confirmed && conv.state !== 'reassess') conv = { state: 'alert', evidence: a.evidence, ts: l.ts };
+    });
+    var c = S.card;
+    c.conversation = conv;
+    if (confirmed) {
+      c.avpu = 'A';
+      c.avpuBy = '대원 확인';
+      c.avpuEvidence = confirmed.evidence;
+      c.avpuStale = conv.state === 'reassess';
+    } else if (c.avpuBy === '대원 확인') {
+      c.avpu = ''; c.avpuBy = ''; c.avpuEvidence = ''; c.avpuStale = false;
+    }
   }
 
   function appendLogEl(l) {
@@ -1630,12 +1875,14 @@
   }
 
   async function processUtterance(text, meta) {
+    var last = lastLogEntry();
     var res = await analyzeText(text);
     if (meta.speaker) res.speaker = meta.speaker;
     if (meta.type) res.type = meta.type;
-    if (!res.speaker || res.speaker === '미상') res.speaker = inferSpeaker(text, res.type);
+    /* [v2.11] '미상'을 억지로 환자로 바꾸지 않는다 — 현장에서 1탭으로 교정한다. */
+    if (!res.speaker) res.speaker = classifySpeaker(text, res.type, { last: last }).speaker;
     var id = meta.id || uid();
-    addLog({ id: id, speaker: res.speaker, type: res.type, text: text, ts: meta.ts || Date.now(), source: res.source }, { broadcast: true });
+    addLog({ id: id, speaker: res.speaker, type: res.type, text: text, ts: meta.ts || Date.now(), source: res.source, speakerWhy: res.speakerWhy || null }, { broadcast: true });
     var changed = applyAnalysis(res, text);
     if (changed) {
       refreshTriage();
@@ -1797,7 +2044,15 @@
     }
     if (ev === 'log-edit') {
       var l = S.logs.filter(function (x) { return x.id === p.id; })[0];
-      if (l) { l.speaker = p.speaker; renderAllLogs(); }
+      if (l) {
+        l.speaker = p.speaker;
+        l.speakerFixed = true;
+        renderAllLogs();
+        recomputeDialog();
+        renderTabletCard(['avpu']);
+        renderControlCard(['avpu']);
+        refreshTriage();
+      }
       return;
     }
     if (ev === 'live') { showLive(p.speaker, p.text); return; }
@@ -1823,6 +2078,16 @@
       return { name: String(s.name || ''), status: s.status === 'absent' ? 'absent' : 'present', evidence: String(s.evidence || '') };
     }).filter(function (s) { return s.name; }) : [];
     n.evidence = c.evidence && typeof c.evidence === 'object' ? c.evidence : {};
+    n.avpuBy = c.avpuBy ? String(c.avpuBy) : '';
+    n.avpuEvidence = c.avpuEvidence ? String(c.avpuEvidence) : '';
+    n.avpuStale = !!c.avpuStale;
+    if (c.conversation && typeof c.conversation === 'object') {
+      n.conversation = {
+        state: ['alert', 'reassess'].indexOf(c.conversation.state) >= 0 ? c.conversation.state : '',
+        evidence: String(c.conversation.evidence || ''),
+        ts: c.conversation.ts || 0
+      };
+    }
     n.updatedAt = c.updatedAt || 0;
     return n;
   }
@@ -1861,6 +2126,13 @@
   var METER_BARS = 32;
   var ses = { active: false, startedAt: 0, seconds: 0, timer: null, sttTimer: null, micMode: 'both', micState: 'idle', recState: 'idle', sttState: 'idle', sttNote: '', liveBuffer: '' };
 
+  /* [v2.11] 음성인식·녹음 수명주기 기록 — 현장에서 ‘언제 무엇이 시작/중단됐는지’ 확인용 */
+  var trace = [];
+  function traceEvent(ev, info) {
+    trace.push({ t: Date.now(), ev: ev, info: info == null ? '' : String(info) });
+    if (trace.length > 240) trace.shift();
+  }
+
   function buildMeter() {
     var box = $('#meterBars');
     if (!box) return;
@@ -1881,9 +2153,11 @@
       renderSessionStates();
       return Promise.reject(new Error('unsupported'));
     }
+    traceEvent('mic.request', ses.micMode);
     micPromise = navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } })
       .then(function (stream) {
         micStream = stream;
+        traceEvent('mic.on');
         audioCtx = new (window.AudioContext || window.webkitAudioContext)();
         if (audioCtx.state === 'suspended') audioCtx.resume();
         var src = audioCtx.createMediaStreamSource(stream);
@@ -1918,6 +2192,7 @@
     analyser = null;
     cancelAnimationFrame(meterRaf);
     ses.micState = 'idle';
+    traceEvent('mic.off');
     renderSessionStates();
   }
 
@@ -1983,6 +2258,7 @@
       recorder.start(1000);
       recStartTs = Date.now();
       ses.recState = 'recording';
+      traceEvent('rec.start', mime || 'default');
       S.rec = { state: 'recording', seconds: 0, stt: ses.sttState };
       send('rec', { rec: S.rec });
       updateRecUi();
@@ -2009,6 +2285,7 @@
     if (info) info.textContent = '녹음 완료 · ' + secs + '초 · ' + Math.round(recBlob.size / 1024) + 'KB (' + ext + ')';
     ses.recState = 'done';
     S.rec = { state: 'done', seconds: secs, stt: ses.sttState };
+    traceEvent('rec.done', secs + 's');
     send('rec', { rec: S.rec });
     var wb = $('#whisperBtn');
     if (wb) wb.classList.toggle('hidden', !(recBlob && recBlob.size > 1000 && S.ai.key));
@@ -2059,7 +2336,7 @@
   var stt = {
     want: false, running: false, fails: 0, speechSeen: false,
     startAt: 0, lastResultAt: 0, lastSpeechAt: 0, lastEndAt: 0, lastAttemptAt: 0,
-    restartTimer: null, interim: '', interimAt: 0, recent: []
+    restartTimer: null, interim: '', interimAt: 0, recent: [], noticeAt: 0
   };
   var STT_ERR_TEXT = {
     'not-allowed': '음성인식 권한이 차단되었습니다',
@@ -2085,7 +2362,7 @@
     if (why) why.textContent = reason || '음성인식이 중단되었습니다';
     box.classList.remove('hidden');
     var only = $('#sttOnlyMode');
-    if (only) only.classList.toggle('hidden', ses.micMode === 'stt');
+    if (only) only.classList.toggle('hidden', ses.micMode === 'stt' || !ses.active);
   }
 
   function hideSttAlert() {
@@ -2094,11 +2371,24 @@
   }
 
   function sttFail(reason, fatal) {
+    if (ses.micMode === 'both' && ses.active && String(reason).indexOf('문자 변환 우선으로 계속') < 0) {
+      reason = reason + ' — 녹음이 마이크를 점유하고 있습니다. ‘문자 변환 우선으로 계속’을 누르면 녹음만 정리하고 문진은 그대로 이어집니다.';
+    }
+    traceEvent('stt.fail', reason);
     ses.sttState = 'error';
     ses.sttNote = reason;
     if (fatal) { stt.want = false; clearTimeout(stt.restartTimer); }
     renderSessionStates();
     showSttAlert(reason);
+    if (ses.active && Date.now() - (stt.noticeAt || 0) > 5000) {
+      stt.noticeAt = Date.now();
+      sttNotice('문자 변환 중단 — ' + reason);
+    }
+  }
+
+  /* 시스템 안내도 문진로그에 남겨 태블릿·관제가 같은 상태를 본다 */
+  function sttNotice(text) {
+    addLog({ id: uid(), speaker: '시스템', type: '안내', text: text, ts: Date.now(), source: 'system' }, { broadcast: true });
   }
 
   /* 확정 문장을 문진로그로 — 같은 문장이 반복 보고되는 기기(안드로이드 누적형 결과)를 걸러 낸다 */
@@ -2167,6 +2457,7 @@
     r.continuous = true;
     r.interimResults = true;
     r.maxAlternatives = 1;
+    traceEvent('stt.begin');
     r.onstart = function () {
       if (r !== recog) return;
       stt.running = true;
@@ -2176,6 +2467,7 @@
       stt.startAt = Date.now();
       stt.lastSpeechAt = Date.now();
       hideSttAlert();
+      traceEvent('stt.on');
       renderSessionStates();
     };
     r.onspeechstart = function () {
@@ -2194,6 +2486,7 @@
     r.onerror = function (e) {
       if (r !== recog) return;
       var code = (e && e.error) || '';
+      traceEvent('stt.error', code);
       if (code === 'no-speech' || code === 'aborted') return;   /* 무음·중단 — onend 에서 재시작 */
       if (code === 'not-allowed' || code === 'service-not-allowed') {
         sttFail('음성인식 권한이 차단되었습니다 — 주소창 자물쇠에서 마이크를 허용하세요', true);
@@ -2213,6 +2506,7 @@
       if (r !== recog) return;
       stt.running = false;
       stt.lastEndAt = Date.now();
+      traceEvent('stt.end');
       if (!stt.want) { if (ses.sttState !== 'error') setSttUi(false); return; }
       if (ses.sttState !== 'error') {
         ses.sttState = 'restart';
@@ -2242,6 +2536,7 @@
       showSttAlert(ses.sttNote);
       return;
     }
+    traceEvent('stt.start', ses.micMode);
     stt.want = true;
     stt.fails = 0;
     stt.speechSeen = false;
@@ -2273,6 +2568,34 @@
     renderSessionStates();
   }
 
+  /* [v2.11] ‘문자 변환 우선으로 계속’ — 세션과 기존 로그를 끊지 않고
+     녹음(마이크 점유)만 정리한 뒤 stt 모드로 즉시 이어서 문진을 계속한다. */
+  function continueSttOnly() {
+    hideSttAlert();
+    ses.sttNote = '';
+    if (!ses.active) {
+      setMicMode('stt');
+      return;
+    }
+    if (ses.micMode !== 'stt') {
+      ses.micMode = 'stt';
+      try { localStorage.setItem(MIC_STORE, 'stt'); } catch (e) { /* ignore */ }
+      renderMicMode();
+    }
+    stopRecording();
+    setTimeout(stopMic, 60);
+    setTimeout(function () {
+      if (!ses.active) return;
+      sttRestartNow();
+      renderSessionStates();
+      send('session', { session: sessionPublic() });
+    }, 320);
+    traceEvent('stt.continue.sttonly');
+    sttNotice('녹음만 정리하고 ‘문자 변환 우선’으로 계속합니다 — 문진 세션과 기존 로그는 그대로입니다.');
+    renderSessionStates();
+    toast('문자 변환 우선으로 계속합니다');
+  }
+
   function stopStt() {
     stt.want = false;
     stt.running = false;
@@ -2280,6 +2603,7 @@
     var old = recog;
     recog = null;
     if (old) { try { old.abort ? old.abort() : old.stop(); } catch (e) { /* ignore */ } }
+    traceEvent('stt.stop');
     stt.interim = ''; stt.interimAt = 0;
     ses.sttState = SR ? 'off' : 'unsupported';
     ses.sttNote = '';
@@ -2299,7 +2623,7 @@
       /* 시작 신호를 받지 못한 채로 계속 다시 만들지 않도록 3초 간격을 둔다 */
       if (now - stt.lastAttemptAt > 3000) {
         stt.fails++;
-        if (stt.fails > 8) sttFail('음성인식이 시작되지 않습니다 — 녹음이 마이크를 쓰고 있다면 ‘녹음 끄고 문자 변환만’을 누르세요', true);
+        if (stt.fails > 8) sttFail('음성인식이 시작되지 않습니다 — 녹음이 마이크를 쓰고 있다면 ‘문자 변환 우선으로 계속’을 누르세요', true);
         else sttBegin();
       }
       return;
@@ -2385,6 +2709,7 @@
   function startSession() {
     if (ses.active) return;
     ses.active = true;
+    traceEvent('session.start', ses.micMode);
     ses.startedAt = Date.now();
     ses.seconds = 0;
     ses.sttNote = '';
@@ -2414,7 +2739,7 @@
       startMic().catch(micFail);
       startRecording();
       startStt();
-      if (platform() === 'android') toast('안드로이드는 녹음과 음성인식을 동시에 못 씁니다 — 문자 변환이 안 되면 ‘녹음 끄고 문자 변환만’');
+      if (platform() === 'android') toast('안드로이드는 녹음과 음성인식을 동시에 못 씁니다 — 문자 변환이 안 되면 ‘문자 변환 우선으로 계속’');
     }
     scheduleProvisional();
     ses.timer = setInterval(function () {
@@ -2432,6 +2757,7 @@
   function stopSession() {
     if (!ses.active) return;
     ses.active = false;
+    traceEvent('session.stop');
     clearInterval(ses.timer);
     clearInterval(ses.sttTimer);
     clearInterval(provisionalTimer);
@@ -2592,12 +2918,30 @@
     { text: '아 63세가 아니라 64세래요', speaker: '환자' }
   ];
 
+  /* [v2.11] 화자를 넘기지 않고 자동 판별을 시험하는 시나리오 */
+  var DEMO_V211 = [
+    '가슴이 아프세요?',
+    '아니요.',
+    '근데 아까부터 숨이 좀 차요.',
+    '가슴은 안 아프고 숨이 차다는 말씀이시죠?',
+    '환자 의식 명료합니다',
+    '부르면 잠깐 눈을 떴다가 다시 잠듭니다',
+    '환자 의식 명료합니다'
+  ];
+
   function renderDemoButtons() {
     var box = $('#demoBtns');
-    if (!box) return;
-    box.innerHTML = DEMO.map(function (d, i) {
-      return '<button type="button" class="btn" data-idx="' + i + '"><b>' + (i + 1) + ' · ' + esc(d.speaker) + '</b>' + esc(d.text) + '</button>';
-    }).join('');
+    if (box) {
+      box.innerHTML = DEMO.map(function (d, i) {
+        return '<button type="button" class="btn" data-idx="' + i + '"><b>' + (i + 1) + ' · ' + esc(d.speaker) + '</b>' + esc(d.text) + '</button>';
+      }).join('');
+    }
+    var box2 = $('#demoBtns211');
+    if (box2) {
+      box2.innerHTML = DEMO_V211.map(function (t, i) {
+        return '<button type="button" class="btn" data-idx211="' + i + '"><b>' + (i + 1) + ' · 자동 판별</b>' + esc(t) + '</button>';
+      }).join('');
+    }
   }
 
   function runDemo(i) {
@@ -2606,22 +2950,28 @@
     enqueueUtterance(d.text, { speaker: d.speaker });
   }
 
+  function runDemo211(i) {
+    var t = DEMO_V211[i];
+    if (!t) return;
+    enqueueUtterance(t, {});
+  }
+
   var autoRunning = false;
-  function runDemoAuto() {
+  function runDemoAuto(list, pick, btnSel, doneMsg) {
     if (autoRunning) return;
     autoRunning = true;
-    var btn = $('#demoAuto');
+    var btn = $(btnSel);
     if (btn) btn.disabled = true;
     var i = 0;
     var next = function () {
-      if (i >= DEMO.length) {
+      if (i >= list.length) {
         autoRunning = false;
         if (btn) btn.disabled = false;
-        toast('v2 시연 완료 — 관제 PC를 확인하세요');
+        toast(doneMsg);
         return;
       }
-      runDemo(i++);
-      setTimeout(next, 2100);
+      pick(i++);
+      setTimeout(next, 1900);
     };
     next();
   }
@@ -2782,7 +3132,7 @@
       toast('문자 변환을 다시 시작했습니다');
     });
     var only = $('#sttOnlyMode');
-    if (only) only.addEventListener('click', function () { setMicMode('stt'); });
+    if (only) only.addEventListener('click', continueSttOnly);
 
     $('#fileInput').addEventListener('change', function () {
       var f = this.files && this.files[0];
@@ -2806,28 +3156,39 @@
       $('#manualInput').value = '';
     });
 
-    $('#demoBtns').addEventListener('click', function (e) {
+    var dbtns = $('#demoBtns');
+    if (dbtns) dbtns.addEventListener('click', function (e) {
       var b = e.target.closest('button[data-idx]');
       if (!b) return;
       runDemo(+b.dataset.idx);
     });
-    $('#demoAuto').addEventListener('click', runDemoAuto);
+    var dbtns2 = $('#demoBtns211');
+    if (dbtns2) dbtns2.addEventListener('click', function (e) {
+      var b = e.target.closest('button[data-idx211]');
+      if (!b) return;
+      runDemo211(+b.dataset.idx211);
+    });
+    $('#demoAuto').addEventListener('click', function () {
+      runDemoAuto(DEMO, runDemo, '#demoAuto', 'v2 시연 완료 — 관제 PC를 확인하세요');
+    });
+    var da211 = $('#demoAuto211');
+    if (da211) da211.addEventListener('click', function () {
+      runDemoAuto(DEMO_V211, runDemo211, '#demoAuto211', 'v2.11 시나리오 완료 — 화자·의식 표시를 확인하세요');
+    });
 
     $('#logClear').addEventListener('click', function () { clearLogs(false); toast('로그를 비웠습니다'); });
 
     // 로그 화자 수정
     document.addEventListener('click', function (e) {
       var b = e.target.closest('button[data-flip]');
-      if (b) {
-        var id = b.getAttribute('data-flip');
-        var l = S.logs.filter(function (x) { return x.id === id; })[0];
-        if (l) {
-          l.speaker = l.speaker === '대원' ? '환자' : '대원';
-          renderAllLogs();
-          send('log-edit', { id: id, speaker: l.speaker });
-          toast('화자를 ' + l.speaker + '(으)로 수정했습니다');
-        }
+      if (b) { openLogSpeakerPick(b.getAttribute('data-flip')); return; }
+      var pick = e.target.closest('button[data-setspk]');
+      if (pick) {
+        var row = pick.closest('.line');
+        if (row) setLogSpeaker(row.getAttribute('data-log'), pick.getAttribute('data-setspk'));
+        return;
       }
+      if (!e.target.closest('.spk-pick')) closePendingPicks();
       var rx = e.target.closest('button[data-recheck]');
       if (rx) {
         S.recheck = S.recheck.filter(function (r) { return r.id !== rx.getAttribute('data-recheck'); });
@@ -3167,6 +3528,24 @@
       micMode: function (m) { if (m) setMicMode(m); return ses.micMode; },
       stt: function () { return { state: ses.sttState, note: ses.sttNote, want: stt.want, running: stt.running, interim: stt.interim, fails: stt.fails, mode: ses.micMode }; },
       restartStt: restartStt,
+      continueSttOnly: continueSttOnly,
+      sttTrace: function () { return trace.slice(-80); },
+      logs: function () {
+        return S.logs.map(function (l) { return { id: l.id, speaker: l.speaker, type: l.type, text: l.text, fixed: !!l.speakerFixed }; });
+      },
+      conscious: function () {
+        return { avpu: S.card.avpu, by: S.card.avpuBy, stale: !!S.card.avpuStale, conv: S.card.conversation };
+      },
+      report: function () { return { msg: buildMsg(), zero: buildZero() }; },
+      triage: function () { return S.triage; },
+      setSpeaker: setLogSpeaker,
+      /* 동시 모드 실패 재현 — 실제 onerror 경로와 같은 함수를 호출한다 */
+      simulateSttFailure: function (code, fatal) {
+        stt.want = true;
+        stt.running = false;
+        sttFail(sttErrText(code || 'audio-capture'), !!fatal);
+        return { state: ses.sttState, note: ses.sttNote, alert: !$('#sttAlert').classList.contains('hidden') };
+      },
       /* 모의 SpeechRecognition 결과 주입 — 실제 마이크 없이 onresult 경로를 검증할 때만 쓴다 */
       sttInject: function (text, isFinal) {
         var alt = [{ transcript: text, confidence: 1 }];

@@ -574,8 +574,40 @@ body.mode-control .evidence-list li{background:#0c1826;border-color:#1b2c40}
 .ttype.c{background:var(--red-2);color:var(--red)}
 .ttype.s{background:#f1f4f8;color:#68798e}
 .ttype.e{background:#f1f4f8;color:#98a6b8}
+.ttype.n{background:#e9eef5;color:#5a6a7e}
 .line.correction{background:#fffaf0;border-color:#f0d9a8}
 body.mode-control .line.correction{background:#241c0d;border-color:#4a3a18}
+
+/* v2.11 — 화자 미확인 · 시스템 안내 · 1탭 화자 정정 */
+.line{flex-wrap:wrap}
+.line.picking{box-shadow:0 0 0 2px rgba(240,180,90,.45)}
+.line.unknown{border-left:3px solid #d08a1a;background:#fffdf6}
+.line.unknown .who{background:#fff3dd;color:#a45f00}
+.line.sys{border-left:3px solid #7d8ba0;background:#f6f8fb}
+.line.sys .who{background:#e9eef5;color:#5a6a7e;cursor:default}
+.line.sys .txt{color:#4d5d70;font-weight:600}
+.line.fixed .who{outline:2px solid #f0b45a;outline-offset:1px}
+.line .spk-pick{width:100%;display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:7px;padding-top:7px;border-top:1px dashed var(--line-2)}
+.line .spk-pick[hidden]{display:none}
+.line .spk-pick-k{font-size:11px;font-weight:800;color:var(--ink-3)}
+.line .spk-pick button{font-size:11.5px;font-weight:800;padding:4px 10px;border-radius:999px;border:1px solid var(--line);background:#fff;color:var(--ink-2);cursor:pointer}
+.line .spk-pick button:hover{border-color:var(--brand);color:var(--brand)}
+body.mode-control .line.unknown{background:#1c2534;border-left-color:#d08a1a}
+body.mode-control .line.unknown .who{background:#3a2c12;color:#f0b45a}
+body.mode-control .line.sys{background:#151f2c;border-left-color:#43566e}
+body.mode-control .line.sys .who{background:#1d2a3a;color:#8ca0b8}
+body.mode-control .line .spk-pick{border-top-color:#243548}
+body.mode-control .line .spk-pick button{background:#122234;border-color:#243548;color:#c6d5e6}
+
+/* 의식 3단계 표시 */
+.avpu-note{display:block;margin-top:4px;font-size:11px;line-height:1.45;color:var(--ink-3);font-weight:600}
+.avpu-note.ok{color:#1d7a52}
+.avpu-note.guess{color:#a45f00;background:#fff8ea;border:1px solid #f2dfb4;border-radius:7px;padding:4px 7px}
+.avpu-note.bad{color:#a31d12;background:#fff4f2;border:1px solid #f2c0b8;border-radius:7px;padding:4px 7px}
+body.mode-control .avpu-note{font-size:10.5px;color:#8ca0b8}
+body.mode-control .avpu-note.ok{color:#5fd7a6}
+body.mode-control .avpu-note.guess{background:#2a2210;border-color:#4a3a18;color:#f0b45a}
+body.mode-control .avpu-note.bad{background:#2a1412;border-color:#4a2a26;color:#ff9d90}
 body.mode-control .ttype.q{background:#3a2610;color:#ffb45e}
 body.mode-control .ttype.a{background:#12314f;color:#7cc2ff}
 body.mode-control .ttype.r{background:#241f45;color:#b9a9ff}
