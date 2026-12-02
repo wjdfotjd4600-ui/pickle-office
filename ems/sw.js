@@ -7,7 +7,7 @@
    ===================================================================== */
 'use strict';
 
-var VERSION = 'ems-pwa-v2';
+var VERSION = 'ems-pwa-v3';
 var CACHE = 'ems-demo-' + VERSION;
 var OFFLINE_HTML = 'index.html';
 
@@ -18,6 +18,7 @@ var CORE = [
   './styles.css',
   './app.js',
   './config.js',
+  './pre-ktas-data.json',
   './manifest.webmanifest',
   './icons/icon-192.png',
   './icons/icon-512.png',
