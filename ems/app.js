@@ -587,17 +587,21 @@
 
   async function analyzeText(text) {
     if (!S.ai.key) {
-      /* 규칙 모드도 정상 동작이다. 처리 중에는 '기본 규칙 모드로 기록 중'으로만 표시한다. */
+      /* 규칙 모드도 정상 동작이다. 처리 중에는 '기본 규칙 모드로 기록 중'으로 잠깐 보여 준다. */
       S.ai.busy = true;
       updateAiUi();
       renderSessionStates();
+      var out;
       try {
-        return ruleAnalyze(text, S.card);
+        out = ruleAnalyze(text, S.card);
       } finally {
-        S.ai.busy = false;
-        updateAiUi();
-        renderSessionStates();
+        setTimeout(function () {
+          S.ai.busy = false;
+          updateAiUi();
+          renderSessionStates();
+        }, 400);
       }
+      return out;
     }
     S.ai.busy = true;
     updateAiUi();
