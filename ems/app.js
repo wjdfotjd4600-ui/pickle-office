@@ -1960,7 +1960,7 @@
     setConn('connecting');
     var name = (CFG.channelPrefix || 'ems-demo-') + S.room;
     channel = sb.channel(name, { config: { broadcast: { self: false, ack: false } } });
-    ['log', 'live', 'card', 'rec', 'ping', 'pong', 'request-state', 'state', 'clear', 'hello', 'manual', 'log-edit', 'session'].forEach(function (ev) {
+    ['log', 'live', 'card', 'rec', 'ping', 'pong', 'request-state', 'state', 'clear', 'hello', 'manual', 'log-edit', 'session', 'stage', 'control-ack'].forEach(function (ev) {
       channel.on('broadcast', { event: ev }, function (msg) { handleEvent(ev, (msg && msg.payload) || {}); });
     });
     channel.subscribe(function (status) {
@@ -2839,7 +2839,12 @@
       if (lived < 700 && !stt.instGotResult) stt.quickEnds++;
       else stt.quickEnds = 0;
       diagAdd('STT 종료', (stt.endReason || '정상/무음') + ' · ' + lived + 'ms 유지' + (stt.instGotResult ? ' · 결과 있음' : ' · 결과 없음'));
-      if (!stt.want) { if (ses.sttState !== 'error') setSttUi(false); setTextStage('wait', ''); return; }
+      if (!stt.want) {
+        if (ses.sttState !== 'error') setSttUi(false);
+        /* 방금 확정된 문장이 있으면 ‘대기’로 되돌려 현장이 확정 여부를 놓치지 않게 한다 */
+        if (!stt.stageAt || Date.now() - stt.stageAt > 2000) setTextStage('wait', '');
+        return;
+      }
       if (ses.sttState !== 'error') {
         ses.sttState = 'restart';
         renderSessionStates();
