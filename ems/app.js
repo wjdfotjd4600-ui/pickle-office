@@ -1737,15 +1737,17 @@
   }
 
   function openLogSpeakerPick(id) {
-    var line = null;
-    $$('.line').forEach(function (el) { if (el.getAttribute('data-log') === id) line = el; });
-    if (!line) return;
-    var was = line.classList.contains('picking');
+    /* 태블릿·관제 로그가 같은 id 로 두 번 그려지므로 보이는 쪽 모두 펼친다 */
+    var lines = $$('.line').filter(function (el) { return el.getAttribute('data-log') === id; });
+    if (!lines.length) return;
+    var was = lines.some(function (el) { return el.classList.contains('picking'); });
     closePendingPicks();
     if (was) return;
-    line.classList.add('picking');
-    var p = line.querySelector('.spk-pick');
-    if (p) p.hidden = false;
+    lines.forEach(function (el) {
+      el.classList.add('picking');
+      var p = el.querySelector('.spk-pick');
+      if (p) p.hidden = false;
+    });
   }
 
   /* 화자 1탭 정정 — 로그·이력·카드(대화 기반 의식)를 함께 다시 계산한다 */
