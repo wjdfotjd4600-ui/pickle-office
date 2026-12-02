@@ -3532,7 +3532,9 @@
         exists: !!(recBlob && recBlob.size > 0), mode: ses.micMode,
         state: ses.recState, seconds: (S.rec && S.rec.seconds) || 0,
         kb: recBlob ? Math.round(recBlob.size / 1024) : 0, playable: !!recUrl,
-        note: !recOn ? '문자 변환 우선 모드 — 설계상 녹음 파일 없음' : (recBlob ? '녹음 파일 있음 · 재생 가능' : '녹음 파일 없음')
+        note: !recOn ? '문자 변환 우선 모드 — 설계상 녹음 파일 없음'
+          : recBlob ? '녹음 파일 있음 · 재생 가능'
+            : ses.recState === 'recording' ? '녹음 중 — 문진 종료 후 파일 생성' : '녹음 파일 없음'
       }
     };
   }
@@ -3649,6 +3651,7 @@
 
   function testToggleManual(n, on) {
     testRun.manual[n] = !!on;
+    testRun.manualMode = Object.keys(testRun.manual).some(function (k) { return testRun.manual[k]; });
     if (testRun.report && !testRun.run) testRun.report = testCompute();
     testRender();
   }
